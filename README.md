@@ -18,6 +18,8 @@ has a question. Answer it right there and it walks back to work.
 
 ## Try it
 
+[Open the demo in your browser](https://mustafaayverdi.com/knockpit/): made-up chats, nothing to install.
+
 You need Python 3.11 or newer.
 
 ```sh
