@@ -118,7 +118,8 @@ class WindowTest(h.TempTest):
             self.assertFalse(window.open_window(self.URL))
 
     def test_window_is_detached(self):
-        with mock.patch.object(window, "command", return_value=["browser", "x"]), mock.patch.object(window.subprocess, "Popen") as p:
+        with mock.patch.object(window, "command", return_value=["browser", "x"]), mock.patch.object(window.subprocess, "Popen") as p, \
+                mock.patch.dict(os.environ, DISPLAY=":0"):
             self.assertTrue(window.open_window(self.URL))
         k = p.call_args.kwargs
         self.assertEqual((k["stdin"], k["stdout"], k["stderr"]), (subprocess.DEVNULL,) * 3)

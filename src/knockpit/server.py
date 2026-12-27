@@ -10,6 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from . import DEFAULT_PORT, VERSION, files, held as hd, i18n
@@ -391,6 +392,11 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128  # with the default of 5 Windows refuses connections when the page asks for all its modules at once
     allow_reuse_address = os.name != "nt"  # on Windows SO_REUSEADDR would let a second server take the same port
+
+    def server_bind(self):
+        """HTTPServer also looks up the name of 127.0.0.1 here, which takes 35 seconds on some Macs. Nothing uses it."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def make_server(port):

@@ -23,6 +23,11 @@ class DoorTest(ServerTest):
     def code(self, method, path, body=None, **headers):
         return self.raw(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})[0]
 
+    def test_start_does_not_look_up_names(self):
+        """On some Macs the lookup of 127.0.0.1 takes 35 seconds."""
+        with mock.patch("socket.getfqdn", side_effect=AssertionError):
+            server.make_server(0).server_close()
+
     def test_only_loopback(self):
         self.assertEqual(self.httpd.server_address[0], "127.0.0.1")
 
