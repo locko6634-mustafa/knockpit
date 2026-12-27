@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "knockpit"
+description = "See what every Claude Code chat on your computer is doing, and which one is waiting for you."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md", "src/knockpit/web/fonts/*.txt"]
+keywords = ["claude", "claude-code", "agents", "dashboard", "pixel-art"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Web Environment",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development",
+]
+dependencies = []
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/locko6634-mustafa/knockpit"
+Issues = "https://github.com/locko6634-mustafa/knockpit/issues"
+
+[project.scripts]
+knockpit = "knockpit.cli:main"
+
+[tool.hatch.version]
+path = "src/knockpit/__init__.py"
+pattern = 'VERSION = "(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs/*.md", "README.md", "LICENSE", "THIRD_PARTY.md"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/knockpit"]

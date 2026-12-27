@@ -1,0 +1,76 @@
+@font-face{font-family:Pixel;src:url(../fonts/press-start-2p-latin-400-normal.woff2);font-display:swap;unicode-range:U+0000-00FF,U+0131,U+2000-206F}
+@font-face{font-family:Pixel;src:url(../fonts/press-start-2p-latin-ext-400-normal.woff2);font-display:swap;unicode-range:U+0100-0130,U+0132-024F}
+@font-face{font-family:Figtree;font-weight:500;src:url(../fonts/figtree-latin-500-normal.woff2);font-display:swap;unicode-range:U+0000-00FF,U+0131,U+2000-206F,U+20AC}
+@font-face{font-family:Figtree;font-weight:500;src:url(../fonts/figtree-latin-ext-500-normal.woff2);font-display:swap;unicode-range:U+0100-0130,U+0132-024F,U+20A0-20AB,U+20AD-20CF}
+@font-face{font-family:Figtree;font-weight:700;src:url(../fonts/figtree-latin-700-normal.woff2);font-display:swap;unicode-range:U+0000-00FF,U+0131,U+2000-206F,U+20AC}
+@font-face{font-family:Figtree;font-weight:700;src:url(../fonts/figtree-latin-ext-700-normal.woff2);font-display:swap;unicode-range:U+0100-0130,U+0132-024F,U+20A0-20AB,U+20AD-20CF}
+@font-face{font-family:Figtree;font-weight:800;src:url(../fonts/figtree-latin-800-normal.woff2);font-display:swap;unicode-range:U+0000-00FF,U+0131,U+2000-206F,U+20AC}
+@font-face{font-family:Figtree;font-weight:800;src:url(../fonts/figtree-latin-ext-800-normal.woff2);font-display:swap;unicode-range:U+0100-0130,U+0132-024F,U+20A0-20AB,U+20AD-20CF}
+:root{
+  --night:#17122e;--hull:#221b41;--panel:#302753;--ink:#1c1433;--cream:#fff3d2;--sand:#f2dcb4;--dust:#d9b79f;--rose:#ad8790;
+  --lilac:#d9d0f5;--orange:#f48140;--yellow:#ffc53d;--mint:#69d39f;--steel:#93a3bf;--steel-light:#c6d6e0;--steel-dark:#626c91;--red:#a3213a;
+  --c:#2f7de1;--c-light:#a9cdf8;
+  --edge:0 0 0 2px var(--ink);
+}
+.look-0{--c:#2468c4;--c-light:#a2c7f4}.look-1{--c:#cf3a24;--c-light:#f6b1a4}.look-2{--c:#1a8453;--c-light:#9ad9bb}.look-3{--c:#a86b00;--c-light:#f9d491}
+.look-4{--c:#8a4fd3;--c-light:#d1b5ee}.look-5{--c:#5f8117;--c-light:#c9de97}.look-6{--c:#c43c84;--c-light:#f3b6d9}.look-7{--c:#0c7f8d;--c-light:#94dbe4}
+.look-8{--c:#5b6472;--c-light:#c4cad2}.look-9{--c:#c24a10;--c-light:#ffc4a8}.look-10{--c:#33739f;--c-light:#aed0e6}.look-11{--c:#8b5722;--c-light:#dcbd9e}
+.look-12{--c:#b82a48;--c-light:#eaa8b7}.look-13{--c:#3b54c9;--c-light:#adb8ec}.look-14{--c:#107c72;--c-light:#95d1cc}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--night)}
+body{min-height:100dvh;font:500 16px/1.4 Figtree,system-ui,sans-serif;color:var(--ink);background:linear-gradient(#1b1538 50%,var(--hull) 50%)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;text-align:inherit}
+button:disabled{cursor:default;opacity:.55}
+ul,ol{list-style:none}
+b{font-weight:800}
+i,em{font-style:normal}
+[hidden]{display:none!important}
+.hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+:focus-visible{outline:3px solid var(--yellow);outline-offset:3px}
+#front :focus-visible,dialog :focus-visible{outline-color:#1f5fc9}
+h2:focus{outline:none}
+noscript{color:var(--cream)}
+/* The bar under the ship */
+#bar{position:fixed;inset:auto 0 0;z-index:9;height:40px;display:flex;justify-content:center;align-items:stretch;gap:4px;background:var(--night);color:var(--sand);font-size:15px;box-shadow:0 -2px var(--ink)}
+#bar button,#bar b,#bar span{display:flex;align-items:center;padding:0 14px}
+#bar button:hover{background:var(--panel);color:#fff}
+#bar .brand{font:400 12px Pixel,Figtree,sans-serif;color:var(--yellow)}
+#bar .demo{color:var(--mint)}
+/* Shared small things */
+.small,.main{background:var(--sand);padding:5px 13px 8px;font-weight:700;font-size:15px;line-height:20px;box-shadow:inset 0 -3px var(--dust),0 0 0 2px var(--rose);color:var(--ink)}
+.main{background:var(--yellow);box-shadow:inset 0 -3px #dd922f,var(--edge);font-weight:800;font-size:16px}
+.small:hover:enabled,.main:hover:enabled{box-shadow:inset 0 -3px #0003,0 0 0 3px var(--ink)}
+.small.quiet{background:none;box-shadow:0 0 0 2px var(--rose)}
+.link{text-decoration:underline;text-underline-offset:3px;font-weight:700}
+.link:hover{text-decoration-thickness:3px}
+.hint{font-size:14px;line-height:19px;color:#5a4767}
+.failed{color:var(--red);font-weight:700}
+.sent{background:#d5efd2;box-shadow:inset 5px 0 #2f8a4e;padding:9px 14px 10px 18px;font-weight:700}
+.sent pre{margin:7px 0;padding:7px 10px;background:#fff9;font:13px/18px ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+input,textarea,select{width:100%;min-height:36px;padding:6px 10px;border:0;border-radius:0;background:#fffaf0;box-shadow:inset 0 2px #0002,0 0 0 2px var(--rose);font-size:16px}
+textarea{resize:vertical;min-height:60px;display:block}
+input::placeholder{color:#6d5a72}
+/* A question and its answers */
+.reason{font-size:15.5px;line-height:20px}
+.answer{display:grid;gap:8px;margin-top:8px}
+.answer h3{font-size:16px;line-height:21px;font-weight:800;margin-top:4px}
+.options{display:grid;gap:7px}
+.options button,.options div{position:relative;width:100%;background:var(--sand);padding:4px 11px 7px;font-size:14.5px;line-height:18px;box-shadow:inset 0 -3px var(--dust),0 0 0 2px var(--rose)}
+.options div{background:#f8e8c6;box-shadow:0 0 0 2px var(--dust)}
+.options button,.options div{display:flex;flex-wrap:wrap;gap:0 11px;align-items:baseline}
+.options b{font-size:17px;line-height:22px}
+.answer,.options{grid-template-columns:minmax(0,1fr)}
+.answer h3,.options b,.options span,.reason{overflow-wrap:anywhere;min-width:0}
+.options em{order:3;margin-left:auto;font-size:13.5px;font-weight:700}
+.options button.best{background:var(--yellow);box-shadow:inset 0 -3px #dd922f,var(--edge)}
+.options div.best{background:#ffe4a0}
+.options button:hover:enabled{box-shadow:inset 0 -3px #0003,0 0 0 3px var(--ink)}
+.options button.chosen{background:var(--ink);color:#fff}
+.options.dense{gap:6px}.options.dense span{font-size:13.5px;line-height:16px}
+.own{position:relative;display:flex;gap:9px}
+.own input{flex:1;min-width:0}
+.last{display:grid;gap:8px}
+.last:has(.main){grid-template-columns:1fr auto;gap:10px}
+.last .main{padding-inline:15px}
+@media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}

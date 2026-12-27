@@ -1,0 +1,102 @@
+/* The ship. .wide: labels stand on the drawing, in a fixed 1366x728 frame that is zoomed as a whole. .compact: strip above lists. */
+.wide{overflow:hidden;display:grid;place-items:center;height:100dvh;padding-bottom:40px}
+.wide #ship{position:relative;width:1366px;height:728px;flex:none}
+#deck{display:block;pointer-events:none}
+.wide #deck{position:absolute;left:-160px;top:0;width:1686px;height:728px}
+.offline #deck{filter:saturate(.35) brightness(.7)}
+.wide .later{visibility:hidden}
+#ship h2{font-variant-ligatures:none}
+#board{text-align:center;background:var(--night);color:var(--lilac);box-shadow:var(--edge),inset 0 -4px var(--panel),inset 4px 0 var(--panel),inset -4px 0 var(--panel)}
+#board h1{font:400 16px/20px Pixel,Figtree,sans-serif;color:var(--yellow);font-variant-ligatures:none}
+#board p{font-size:14.5px;line-height:20px}
+#board button{padding:0 9px;text-decoration:underline;text-decoration-color:#8074ab;text-underline-offset:3px}
+#board button:hover{color:#fff;text-decoration-color:currentColor}
+#board .notice{color:#ffb25e}
+.wide #board{position:absolute;left:423px;top:0;width:520px;min-height:52px;padding:8px 14px 5px;z-index:6}
+/* labels */
+.wide #stations h2,.wide #pods h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.wide #stations li{position:absolute;transform:translateX(-50%);z-index:2}
+.wide #stations li button,.wide #pods li button,.chip{background:#1c1433e0;color:#fff;text-align:center}
+.wide #stations li button{display:block;max-width:240px;padding:1px 9px 3px;font-size:14px;line-height:18px}
+#stations b,#stations li span,#shelf li b,#shelf li span,#line b,#line li span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wide #stations b{font-size:16px;line-height:20px;color:var(--c-light)}
+.wide #stations li button:hover,.wide #pods li button:hover,.chip:hover{background:var(--ink);box-shadow:0 0 0 2px var(--yellow)}
+.wide .at-engine{left:184px;top:236px}.wide .at-garden{left:444px;top:236px}.wide .at-radio{left:704px;top:236px}.wide .at-telescope{left:964px;top:236px}
+.wide .at-holo{left:184px;top:390px}.wide .at-lab{left:444px;top:390px}.wide .at-workshop{left:704px;top:390px}.wide .at-printer{left:964px;top:390px}
+/* an open card covers the middle: the labels next to it step aside, the ones behind it keep their name */
+.wide:has(.card) #stations .at-holo{left:170px}.wide:has(.card) #stations .at-printer{left:930px;transform:none}
+.wide:has(.card) #stations :is(.at-holo,.at-printer) button{max-width:178px}
+.wide:has(.card) #stations :is(.at-lab,.at-workshop) span{display:none}
+.wide #pods li{position:absolute;top:226px;width:78px;transform:translateX(-50%);z-index:2}
+.wide #pods li button{width:78px;padding:2px 3px 3px;font-size:12.5px;line-height:15px;font-weight:700;color:var(--lilac);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.wide .pod-0{left:1168px}.wide .pod-1{left:1248px}.wide .pod-2{left:1326px}
+.chip{padding:2px 11px 4px;font-size:14px;line-height:18px;font-weight:700}
+.wide .chip{position:absolute;z-index:2;transform:translateX(-50%)}
+.wide #pods .chip{left:1248px;top:276px}.wide #stations .chip{left:1240px;top:420px}
+/* the one in front */
+.card{position:relative;background:var(--cream);box-shadow:var(--edge),0 0 0 6px var(--steel),0 -4px 0 6px var(--steel-light),0 0 0 8px var(--ink),0 6px 0 8px #0d0920aa}
+.wide .card{position:absolute;left:426px;bottom:8px;width:488px;max-height:610px;padding:11px 17px 15px;z-index:5;animation:open .28s steps(4)}
+.wide .card{display:flex;flex-direction:column}
+.wide .card>*{flex:none}.wide .card>button{align-self:start}
+.wide .card>form,.wide .card>.reason{overflow:auto;margin-inline:-6px;padding:4px 6px}
+.wide .card>form{flex:0 1 auto;min-height:0}
+.wide .card>.reason{max-height:210px}.wide .card>.medium~.reason{max-height:150px}.wide .card>.long~.reason{max-height:110px}
+@keyframes open{from{clip-path:inset(48% -28px)}to{clip-path:inset(-14px -28px)}}
+.card .who{display:flex;gap:9px;align-items:baseline;font-size:14px;color:#5a4767}
+.card .who button{background:var(--c);color:#fff;font-weight:800;font-size:15px;line-height:22px;padding:0 9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .who button:hover{box-shadow:var(--edge)}
+.card .who span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:60px}
+.card h2{font-size:22px;line-height:26px;font-weight:800;margin:6px 0 2px;overflow-wrap:anywhere;text-wrap:balance}
+.card h2.medium{font-size:18.5px;line-height:23px}.card h2.long{font-size:16px;line-height:21px;max-height:190px;overflow:auto}
+.card>.small,.card>.hint,.card>.sent{margin-top:9px}
+.card.problem{background:#ffe3d6}
+.wide .card::before,.wide .card::after{content:"";position:absolute;clip-path:polygon(100% 0,100% 100%,68% 100%,68% 80%,34% 80%,34% 62%,0 62%,0 38%,34% 38%,34% 20%,68% 20%,68% 0)}
+.wide .card::before{left:-25px;bottom:160px;width:19px;height:26px;background:var(--ink)}
+.wide .card::after{left:-21px;bottom:165px;width:21px;height:16px;background:var(--cream)}
+.wide .card.problem::after{background:#ffe3d6}
+/* who is next, on the right of the console */
+.wide #line{position:absolute;left:946px;top:577px;width:404px;z-index:4}
+#line h2,#shelf h2{font:400 11px/22px Pixel,Figtree,sans-serif;color:var(--mint)}
+#line h2{color:var(--yellow)}
+#line h2 button,#shelf h2 button{font:700 14px/20px Figtree,system-ui,sans-serif;color:var(--lilac);text-decoration:underline;text-underline-offset:3px;margin-left:9px}
+.wide #line h2,.wide #shelf h2{width:max-content;padding:0 9px;background:var(--night)}
+#line ol,#shelf ul{display:grid;gap:4px}
+.wide #line ol{margin-top:3px}
+#line li button{width:100%;padding:1px 10px 4px 17px;background:var(--cream);font-size:13.5px;line-height:15px;box-shadow:inset 7px 0 var(--c),inset 0 -3px var(--dust),var(--edge)}
+#line li b{font-size:15px;line-height:17px}
+#line li button.problem{background:#ffe3d6}
+#line li button:hover{background:var(--yellow)}
+/* finished work, on the left of the console */
+.wide #shelf ul{position:absolute;left:16px;top:660px;width:396px;grid-template-columns:1fr 1fr;gap:9px;z-index:3}
+.wide #shelf h2{position:absolute;left:16px;top:632px;z-index:3}
+#shelf li{min-width:0}
+#shelf li button{position:relative;width:100%;min-height:46px;padding:4px 8px 6px 31px;background:var(--steel);font-size:13px;line-height:16px;box-shadow:inset 0 3px var(--steel-light),inset 0 -3px var(--steel-dark),var(--edge)}
+#shelf li button::before{content:"✓";position:absolute;inset:0 auto 0 0;width:23px;display:grid;place-items:center;background:var(--c);color:#fff;font-weight:800;box-shadow:inset 0 3px #fff5,inset 0 -3px #0004}
+#shelf li b{font-size:14.5px;line-height:18px}
+#shelf li button:hover{background:var(--steel-light)}
+.wide .fresh{position:absolute;left:8px;top:434px;max-width:212px;padding:3px 9px 5px;background:var(--mint);box-shadow:var(--edge);font-size:14px;line-height:18px;font-weight:700;z-index:4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.fresh b{font:400 10px Pixel,Figtree,sans-serif}
+/* small screens */
+.compact{padding-bottom:calc(52px + env(safe-area-inset-bottom));background:var(--hull);color:var(--lilac)}
+.compact #ship{max-width:720px;margin:auto}
+.compact #deck{width:100%;height:clamp(150px,54vw,300px);object-fit:cover;object-position:38% 50%;box-shadow:0 2px var(--ink)}
+.compact #ship{display:flex;flex-direction:column}
+.compact #board{order:-1;padding:13px 12px 9px}
+.compact #board h1{line-height:23px;text-wrap:balance}
+.compact #board button{min-height:44px}
+.compact section:not(:empty){margin:16px 12px 0}
+.compact #ship section>h2{font:400 12px/28px Pixel,Figtree,sans-serif;color:var(--yellow)}
+.compact .card{color:var(--ink);margin:6px 8px 4px;padding:12px 14px 16px}
+.compact .card .who button{min-height:32px}
+.compact .card .options button,.compact .card .small,.compact .card input{min-height:44px}
+.compact #line ol,.compact #shelf ul,.compact #stations ul,.compact #pods ul{display:grid;gap:9px}
+.compact #line li button{min-height:50px;color:var(--ink)}
+.compact #stations li button,.compact #pods li button{width:100%;min-height:50px;padding:5px 12px 7px 17px;background:var(--night);color:#fff;font-size:14.5px;line-height:19px;box-shadow:inset 7px 0 var(--c),var(--edge)}
+.compact #stations b{font-size:16px;color:var(--c-light)}
+.compact #pods li button{box-shadow:var(--edge);color:var(--lilac)}
+.compact #shelf li button{min-height:50px;color:var(--ink)}
+.compact .fresh{color:var(--mint);font-weight:700}
+.compact .chip{margin-top:9px;min-height:44px}
+.compact #bar{height:calc(48px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);font-size:14px;gap:0}
+.compact #bar button{padding:0 11px}
+@media (max-width:480px){.compact #bar .brand,.compact #bar .demo{display:none}.compact #bar button{flex:1;justify-content:center;text-align:center}}

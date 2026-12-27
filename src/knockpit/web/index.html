@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- the server sends the same policy as a header; this one is for copies on a static host -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="See what every Claude Code chat on your computer is doing, and which one is waiting for you.">
+<title>Knockpit</title>
+<link rel="icon" href="img/icon.png">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/ship.css">
+<link rel="stylesheet" href="css/panels.css">
+<link rel="preload" href="fonts/figtree-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<main id="ship">
+  <canvas id="deck" width="843" height="364" aria-hidden="true"></canvas>
+  <header id="board" aria-live="polite"></header>
+  <section id="front"></section>
+  <section id="line"></section>
+  <section id="stations"></section>
+  <section id="shelf"></section>
+  <section id="pods"></section>
+</main>
+<nav id="bar"></nav>
+<dialog id="room" aria-labelledby="room-title"></dialog>
+<dialog id="panel" aria-labelledby="panel-title"></dialog>
+<dialog id="viewer" aria-labelledby="viewer-title"></dialog>
+<noscript>Knockpit needs JavaScript.</noscript>
+</body>
+</html>
