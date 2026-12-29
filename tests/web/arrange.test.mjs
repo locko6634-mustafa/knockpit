@@ -25,6 +25,12 @@ test('the picked chat comes to the front, the others keep their order', () => {
   const a = arrange(many(3, 'waiting'), 'waiting2', NOW);
   assert.deepEqual([a.front, ...a.line].map(j => j.id), ['waiting2', 'waiting0', 'waiting1']);
 });
+test('whoever was passed over stands behind the others, until there is a new question', () => {
+  const q = (id, mark) => job(id, 'waiting', 1, { question: { certain: true, mark } });
+  const ids = (jobs, picked, passed) => { const a = arrange(jobs, picked, NOW, passed); return [a.front, ...a.line].map(j => j.id); };
+  assert.deepEqual(ids([q('a', 1), q('b', 1), q('c', 1)], 'c', ['b 1', 'a 1']), ['c', 'b', 'a']);
+  assert.deepEqual(ids([q('a', 2), q('b', 1), q('c', 1)], 'c', ['b 1', 'a 1']), ['c', 'a', 'b']);
+});
 test('only a chat that finished in the last ten minutes says Done!', () => {
   assert.equal(arrange([job('old', 'done', 11), job('new', 'done', 9)], null, NOW).fresh.id, 'new');
   assert.equal(arrange([job('old', 'done', 11)], null, NOW).fresh, null);

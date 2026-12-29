@@ -29,12 +29,15 @@ i,em{font-style:normal}
 .hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 :focus-visible{outline:3px solid var(--yellow);outline-offset:3px}
 #front :focus-visible,dialog :focus-visible{outline-color:#1f5fc9}
-h2:focus{outline:none}
+h1:focus,h2:focus{outline:none}
+/* texts of chats may be in any language: each line decides by its own first letter which way it runs */
+h1,h2,h3,p,li b,li span,pre,td,input,textarea,.top b,.who button,.who span{unicode-bidi:plaintext}
 noscript{color:var(--cream)}
 /* The bar under the ship */
 #bar{position:fixed;inset:auto 0 0;z-index:9;height:40px;display:flex;justify-content:center;align-items:stretch;gap:4px;background:var(--night);color:var(--sand);font-size:15px;box-shadow:0 -2px var(--ink)}
-#bar button,#bar b,#bar span{display:flex;align-items:center;padding:0 14px}
-#bar button:hover{background:var(--panel);color:#fff}
+#bar button,#bar b,#bar span,#bar a{display:flex;align-items:center;padding:0 14px}
+#bar button:hover,#bar a:hover{background:var(--panel);color:#fff}
+#bar a{color:var(--yellow);text-underline-offset:3px}
 #bar .brand{font:400 12px Pixel,Figtree,sans-serif;color:var(--yellow)}
 #bar .demo{color:var(--mint)}
 /* Shared small things */
@@ -73,4 +76,5 @@ input::placeholder{color:#6d5a72}
 .last{display:grid;gap:8px}
 .last:has(.main){grid-template-columns:1fr auto;gap:10px}
 .last .main{padding-inline:15px}
+.many{font-size:14px;line-height:18px;color:#5a4767}
 @media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}

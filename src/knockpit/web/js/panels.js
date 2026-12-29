@@ -13,7 +13,7 @@ export function start(projects, settings, upcoming) {
   d.project ||= projects[0]?.id; // what is shown is what is chosen, also when the list changes its order later
   return h`${head(t('ui.new'))}<div class="body">${d.result ? h`<p class="sent" role="status">${t(d.result.opened ? 'ui.new.opened' : 'ui.new.closed')}</p><button type="button" class="small" data-do="copy" data-text="${d.result.text}">${t('ui.copytext')}</button>`
     : projects.length ? h`<form data-form="start"><label for="start-project">${t('ui.project')}</label><select id="start-project" name="project" data-value="${d.project}">${projects.map(p => h`<option value="${p.id}" data-k="${p.id}">${p.name}</option>`)}</select>
-      <label for="start-text">${t('ui.new.what')}</label><textarea id="start-text" name="text" rows="4" maxlength="2000"></textarea>${outcome(d)}
+      <label for="start-text">${t('ui.new.what')}</label><textarea id="start-text" name="text" rows="4" maxlength="2000" data-k="start-text" data-value="${d.text}"></textarea>${outcome(d)}
       <p class="hint">${t(settings.openIn === 'terminal' ? 'ui.new.terminal' : 'ui.new.desktop')}</p><button type="submit" class="main">${t('ui.new.open')}</button></form>` : h`<p>${t('ui.new.none')}</p>`}
     ${upcoming?.length > 0 && h`<h3>${t('ui.upcoming')}</h3><ul class="upcoming">${upcoming.map(u => h`<li><b>${when(u.time)}</b> ${u.title}</li>`)}</ul>`}</div>`;
 }
@@ -29,9 +29,9 @@ function snippet(text, words) { // marks the words without building HTML by hand
 export function search(s) {
   const index = s.data?.index, words = s.query.trim().split(/\s+/).filter(Boolean);
   return h`${head(t('ui.search'))}<div class="body"><form data-form="search" role="search"><label for="search-text">${t('ui.search.label')}</label><input id="search-text" type="search" name="q" maxlength="200" autocomplete="off" data-k="search"></form>
-    ${index && !index.ready && h`<p class="hint">${t('ui.search.reading', { read: index.read, total: index.total })}</p>`}
+    ${index && !index.ready && index.total > 0 && h`<p class="hint">${t('ui.search.reading', { read: index.read, total: index.total })}</p>`}
     ${s.error ? h`<p class="failed" role="alert">${s.error}</p>` : s.data?.results ? h`<p class="hint" role="status">${s.data.results.length ? t('ui.search.found', { n: s.data.results.length }) : t('ui.search.none')}</p><ul class="jobs">${s.data.results.map(r => chatRow(r, when(r.time), h`<span>${r.who === 'you' ? h`${t('ui.you')}: ` : ''}${snippet(r.snippet || '', words)}</span>`))}</ul>`
-    : s.data?.days ? h`${s.data.days.map(d => h`<h3>${dayName(d.day)}</h3><ul class="jobs">${d.chats.map(c => chatRow(c, `${when(c.first)} - ${when(c.last)}`, h`<span>${t('ui.messages', { n: c.messages })}</span>`))}</ul>`)}${s.data.days.length > 0 && !s.data.end && h`<button type="button" class="small" data-do="older">${t('ui.older')}</button>`}` : h`<p>${t('ui.loading')}</p>`}</div>`;
+    : s.data?.days ? h`${!s.data.days.length && h`<p>${t('ui.history.none')}</p>`}${s.data.days.map(d => h`<h3>${dayName(d.day)}</h3><ul class="jobs">${d.chats.map(c => chatRow(c, `${when(c.first)} - ${when(c.last)}`, h`<span>${t('ui.messages', { n: c.messages })}</span>`))}</ul>`)}${s.data.days.length > 0 && !s.data.end && h`<button type="button" class="small" data-do="older">${t('ui.older')}</button>`}` : h`<p>${t('ui.loading')}</p>`}</div>`;
 }
 export function chat(s) {
   const c = s.data;
@@ -42,13 +42,22 @@ export function chat(s) {
 }
 
 const toggle = (name, on, title, text) => h`<button type="button" class="toggle" role="switch" aria-checked="${String(on)}" data-do="toggle" data-name="${name}" data-k="s-${name}"><b>${title}</b><span>${text}</span><i></i></button>`;
-export function settings(s, about, usage, motion, error, notifyError) {
+const KEYS = ['1 - 9', 'N', '/', 'Ctrl + Enter', 'Esc'];
+/** First steps, shown while nobody needs the person. */
+export const welcome = (s, about) => h`<article class="card welcome" data-k="welcome"><h2 tabindex="-1">${t('ui.welcome')}</h2>
+  <p>${t(about.claude.found ? 'ui.welcome.found' : 'ui.welcome.missing', { folder: about.claude.folder })}</p>
+  <div class="body">${toggle('hook', about.hook.on, t('ui.hook'), t(about.hook.on ? 'ui.hook.on' : 'ui.hook.off', { file: about.hook.file }))}${about.hook.error && h`<p class="failed">${about.hook.error}</p>`}
+  ${toggle('notify', s.notify, t('ui.notify'), t('ui.notify.text'))}</div>
+  <button type="button" class="main" data-do="welcomed">${t('ui.welcome.ok')}</button></article>`;
+export function settings(s, about, usage, here, error, notifyError) {
   const hook = about?.hook, limit = usage?.limits?.[0];
   return h`${head(t('ui.settings'))}<div class="body settings">${error && h`<p class="failed" role="alert">${error}</p>`}
     ${hook && toggle('hook', hook.on, t('ui.hook'), hook.on ? t('ui.hook.on', { file: hook.file }) : t('ui.hook.off', { file: hook.file }))}${hook?.error && h`<p class="failed">${hook.error}</p>`}
     ${toggle('notify', s.notify, t('ui.notify'), t('ui.notify.text'))}${notifyError && h`<p class="failed">${notifyError}</p>`}
     ${s.notify && toggle('notifyMaybe', s.notifyMaybe, t('ui.notifymaybe'), t('ui.notifymaybe.text'))}
-    ${toggle('motion', motion, t('ui.motion'), t('ui.motion.text'))}
+    ${toggle('motion', here.motion, t('ui.motion'), t('ui.motion.text'))}
+    ${toggle('lists', here.lists, t('ui.lists'), t('ui.lists.text'))}
+    ${toggle('keys', here.keys, t('ui.keys'), t('ui.keys.text'))}${here.keys && h`<dl class="keys">${KEYS.map((k, i) => h`<dt><kbd>${k}</kbd></dt><dd>${t(`ui.key.${i}`)}</dd>`)}</dl>`}
     <label for="set-open">${t('ui.openin')}</label><select id="set-open" data-set="openIn"><option value="desktop" ${s.openIn === 'desktop' ? h`selected` : ''}>${t('ui.openin.desktop')}</option><option value="terminal" ${s.openIn === 'terminal' ? h`selected` : ''}>${t('ui.openin.terminal')}</option></select>
     <label for="set-lang">${t('ui.lang')}</label><select id="set-lang" data-set="lang">${LANGS.map(l => h`<option value="${l}" ${l === lang() ? h`selected` : ''}>${{ en: 'English', tr: 'Türkçe' }[l]}</option>`)}</select>
     <h3>${t('ui.usage')}</h3><p>${limit ? t('ui.usage.hit', { when: when(limit.time) }) : t('ui.usage.none')} ${limit?.resets && t('problem.resets', { time: limit.resets })}</p><button type="button" class="small" data-do="usage">${t('ui.usage.open')}</button>

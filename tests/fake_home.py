@@ -1,4 +1,5 @@
-"""Builds a made-up `~/.claude` to try the real server by hand: py tests/fake_home.py DIR
+"""Builds a made-up `~/.claude` to try the real server by hand: py tests/fake_home.py DIR [PID]
+The chats count as open while the process PID runs, normally the terminal.
 Then: CLAUDE_CONFIG_DIR=DIR KNOCKPIT_HOME=DIR/knockpit python -m knockpit"""
 import json
 import os
@@ -13,7 +14,7 @@ ASK = {"questions": [{"question": "How many people should the recipes serve?", "
     {"label": "All for 4 people (Recommended)", "description": "The size people search for most."}, {"label": "Let the reader choose", "description": "Takes one more day."}]}]}
 
 
-def build(root):
+def build(root, pid=None):
     now = time.time()
     root = Path(root).resolve()
 
@@ -25,7 +26,7 @@ def build(root):
         if status:
             s = root / "sessions" / f"{key}.json"
             s.parent.mkdir(exist_ok=True)
-            s.write_text(json.dumps({"pid": os.getppid(), "sessionId": key, "status": status, "cwd": str(folder)}), encoding="utf-8")
+            s.write_text(json.dumps({"pid": pid or os.getppid(), "sessionId": key, "status": status, "cwd": str(folder)}), encoding="utf-8")
         return path
 
     chat("c-window", "recipe-book", "Recipe portions", [request("Even out the portions", now - 900), text("The amounts in 86 recipes do not match.", now - 130, False), tool("AskUserQuestion", ASK, now - 120, "ask")], "waiting")
@@ -42,4 +43,4 @@ def build(root):
 
 
 if __name__ == "__main__":
-    print(build(sys.argv[1]))
+    print(build(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else None))

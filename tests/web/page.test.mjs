@@ -1,57 +1,42 @@
 // node --test tests/web/page.test.mjs
-// The real page in a real Chrome (or CHROME=path), against a small stand-in for the server that sends what a test wants and keeps every POST.
+// The real page in a real Chrome, against a small stand-in for the server that sends what a test wants and keeps every POST.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { after, before, beforeEach } from 'node:test';
+import { sleep, startChrome } from './chrome.mjs';
 
 const web = fileURLToPath(new URL('../../src/knockpit/web/', import.meta.url));
-const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/usr/bin/chromium', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2' };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-let state, posts, streams = new Set(), server, browser, profile, ws, base;
+let state, posts, hookOn = true, streams = new Set(), server, chrome, send, page, until, base, visits = 0;
 const project = id => ({ id, name: `Project ${id}` });
 const option = name => ({ name, description: '', recommended: false });
 const question = (mark, text, multi = false, options = ['Yes', 'No']) => ({ mark, text, kind: 'question', certain: true, window: true, held: true, reason: '', parts: [{ text, multi, options: options.map(option) }] });
 const waiting = (id, q) => ({ id, name: `Chat ${id}`, projectName: 'p', status: 'waiting', since: new Date().toISOString(), start: new Date().toISOString(), open: true, question: q, problem: null, current: null, steps: [], helpers: [], files: [], result: '' });
 const snapshot = (jobs, projects = ['a', 'b', 'c']) => ({ jobs, projects: projects.map(project), upcoming: [], reading: { state: 'ok' }, settings: { lang: 'en', openIn: 'desktop', notify: false, notifyMaybe: false } });
+const about = on => ({ version: 'test', hook: { on, file: 'x', error: null }, claude: { found: true, folder: '~/.claude' }, settings: state.settings });
 const publish = next => { state = next; for (const r of streams) r.write(`event: snapshot\ndata: ${JSON.stringify(state)}\n\n`); };
 
-const waits = new Map();
-let count = 0;
-const send = (method, params = {}) => new Promise(r => { waits.set(++count, r); ws.send(JSON.stringify({ id: count, method, params })); });
-/** Runs in the page; `$` finds an element. */
-async function page(code) {
-  const r = await send('Runtime.evaluate', { expression: `(async()=>{const $=(s)=>document.querySelector(s);const type=(e,v)=>{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}))};${code}})()`, awaitPromise: true, returnByValue: true });
-  if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'error in the page');
-  return r.result.result.value;
-}
-async function until(code, what = code) {
-  for (let i = 0; i < 100; i++) { if (await page(`return Boolean(${code})`)) return; await sleep(50); }
-  assert.fail(`never true: ${what}`);
-}
 const shows = text => until(`$('#front h2')?.innerText===${JSON.stringify(text)}`);
 const SETTLED = 700; // longer than a new card ignores clicks
 
 before(async () => {
-  assert.ok(chrome, 'no Chrome found, set CHROME to its path');
   server = createServer((q, r) => {
     const path = new URL(q.url, 'http://x').pathname, json = v => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(v)); };
     if (q.method === 'POST') {
       let raw = '';
-      q.on('data', d => { raw += d; }).on('end', () => { posts.push({ path, ...JSON.parse(raw) }); json(path === '/api/dismiss' ? { ok: true } : { way: 'direct' }); });
+      q.on('data', d => { raw += d; }).on('end', () => { posts.push({ path, ...JSON.parse(raw) }); json(path === '/api/dismiss' ? { ok: true } : path === '/api/hook' ? about(posts.at(-1).on) : { way: 'direct' }); });
     } else if (path === '/events') {
       r.writeHead(200, { 'Content-Type': 'text/event-stream' });
       r.write(`event: snapshot\ndata: ${JSON.stringify(state)}\n\n`);
       streams.add(r); q.on('close', () => streams.delete(r));
     } else if (path === '/api/snapshot') json(state);
-    else if (path === '/api/about') json({ version: 'test', hook: { on: true, file: 'x', error: null }, settings: state.settings });
+    else if (path === '/api/about') json(about(hookOn));
+    else if (path === '/api/history') json({ days: [], end: true, index: { ready: true, read: 0, total: 0 } });
+    else if (path.startsWith('/api/chat/')) json({ id: path.split('/').pop(), name: 'An old chat', projectName: 'p', first: new Date().toISOString(), messages: [], files: [], command: 'claude --resume x' });
     else {
       const file = join(web, path === '/' ? 'index.html' : path);
       if (!existsSync(file)) { r.writeHead(404); return r.end(); }
@@ -60,32 +45,21 @@ before(async () => {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}/`;
-  profile = mkdtempSync(join(tmpdir(), 'knockpit-test-'));
-  browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
-  let port, target;
-  for (let i = 0; i < 150 && !target; i++) {
-    await sleep(100);
-    try { port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); } catch { /* not up yet */ }
-  }
-  assert.ok(target, 'Chrome did not start');
-  ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise(r => { ws.onopen = r; });
-  ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id) { waits.get(d.id)?.(d); waits.delete(d.id); } };
-  await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  chrome = await startChrome();
+  ({ send, page, until } = chrome);
+  await open(snapshot([]), 30); // the first page of a new browser is slow; the tests below should not measure that
+  await page(`localStorage.setItem('knockpit.welcomed','true')`);
 });
 after(async () => {
-  if (ws) { const gone = new Promise(r => browser.once('exit', r)); send('Browser.close'); await Promise.race([gone, sleep(5000)]); }
-  browser?.kill();
+  await chrome?.close();
   for (const r of streams) r.end();
   server?.closeAllConnections?.(); server?.close();
-  if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 beforeEach(() => { posts = []; });
-async function open(first) {
+async function open(first, seconds, query = '') {
   state = first;
-  await send('Page.navigate', { url: `${base}?${++count}` });
-  await until("$('#board h1') && $('#board h1').innerText !== 'Knockpit' && $('#bar button')");
+  await send('Page.navigate', { url: `${base}?${++visits}${query}` });
+  await until("$('#board h1') && $('#board h1').innerText !== 'Knockpit' && $('#bar button')", 'the page opens', seconds);
 }
 
 test('the chosen project stays chosen when the list changes its order', async () => {
@@ -199,7 +173,7 @@ test('Send can be reached under the longest question and reason', async () => {
       q.reason = text(reason); q.parts = Array(parts).fill(q.parts[0]);
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       await open(snapshot([waiting('1', q)]));
-      await until(`$('#front .main')`); await sleep(400); // the card opens
+      await until(`$('#front .main') && !$('#front').getAnimations({subtree:true}).some(a=>a.playState!=='finished' && a.effect.getComputedTiming().endTime!==Infinity)`, 'the card is open');
       for (const what of ['#front .options button', '#front .options li:last-child button, #front .options button:last-of-type', '#front .own input', '#front .main']) {
         const seen = await page(`const e=$(${JSON.stringify(what)});e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>setTimeout(r,30));const b=e.getBoundingClientRect(),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return e===hit||e.contains(hit)`);
         assert.equal(seen, true, `${what} at ${width}x${height}, question ${asked}, reason ${reason}, ${parts} parts`);
@@ -207,6 +181,142 @@ test('Send can be reached under the longest question and reason', async () => {
       assert.ok(await page(`const r=$('#front .reason');return !r||r.clientHeight>=40`), 'the reason can be read');
     }
   } finally { await send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false }); }
+});
+
+const key = async (name, modifiers = 0) => {
+  const code = name === 'Enter' ? { key: name, windowsVirtualKeyCode: 13, text: '\r' } : name === 'Escape' ? { key: name, windowsVirtualKeyCode: 27 } : { key: name, text: modifiers ? undefined : name };
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers, ...code }); await send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers, ...code });
+};
+const at = () => page(`const e=document.activeElement;return e.dataset.k||e.id||e.tagName+':'+e.innerText.slice(0,30)`);
+
+test('ordinary long questions in line do not push anything out of the page', async () => {
+  const long = 'Should the export contain the archived orders of the last three years, or only the open ones?';
+  const chats = ['1', '2', '3', '4'].map(id => waiting(id, question(`m${id}`, `${id} ${long}`)));
+  chats.push(...['5', '6'].map(id => ({ ...waiting(id, null), status: 'done', result: long, since: new Date(Date.now() - 6e6).toISOString() })));
+  try {
+    for (const [width, height] of [[320, 640], [375, 812], [1280, 720], [1366, 768]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await open(snapshot(chats));
+      await until(`$('#line li') && $('#shelf li')`);
+      assert.deepEqual(await page(`return [...document.querySelectorAll('#line li button, #shelf li button, #line ol, #shelf ul')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).length`), 0, `at ${width}`);
+    }
+  } finally { await send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false }); }
+});
+
+test('a reading problem can be read', async () => {
+  await open({ ...snapshot([]), reading: { state: 'partial', unreadable: 1, reason: 'One chat could not be read.' } });
+  const [ink, ground, text] = await page(`const n=$('#board .notice');let g=n;while(getComputedStyle(g).backgroundColor==='rgba(0, 0, 0, 0)')g=g.parentElement;return [getComputedStyle(n).color,getComputedStyle(g).backgroundColor,n.innerText]`);
+  assert.equal(text, 'One chat could not be read.');
+  const light = c => { const [r, g, b] = c.match(/\d+/g).map(x => (x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b + .05; };
+  assert.ok(Math.max(light(ink) / light(ground), light(ground) / light(ink)) > 4.5, `${ink} on ${ground}`);
+});
+
+test('typed words survive Escape and the button to stop stays after sending', async () => {
+  await open(snapshot([{ ...waiting('1', null), status: 'working', current: { text: 'Working', time: new Date().toISOString() } }]));
+  await until(`$('#stations li button')`);
+  await page(`$('#stations li button').click(); $('#message-text').focus();`);
+  await page(`type($('#message-text'),'please add tests');`);
+  await key('Escape');
+  await until(`!$('#room').open`);
+  await page(`$('#stations li button').click();`);
+  assert.equal(await page(`return $('#message-text').value`), 'please add tests');
+  await page(`$('#message-text').focus();`);
+  await key('Enter', 2); // Ctrl
+  await until(`$('#room .sent')`);
+  assert.deepEqual(posts, [{ path: '/api/message', job: '1', text: 'please add tests' }]);
+  assert.deepEqual(await page(`return [$('#message-text').value, Boolean($('#room [data-do=stop]'))]`), ['', true]);
+  await page(`$('#room .close').click(); $('[data-do=new]').click(); type($('#start-text'),'a new idea'); $('#panel .close').click(); $('[data-do=new]').click();`);
+  assert.equal(await page(`return $('#start-text').value`), 'a new idea');
+});
+
+test('keys: a number goes to an answer, Enter gives it, N takes the next one, focus is never lost', async () => {
+  const one = waiting('1', question('m1', 'First?')), two = waiting('2', question('m2', 'Second?'));
+  await open(snapshot([one, two]));
+  await shows('First?'); await sleep(SETTLED);
+  await key('n');
+  await shows('Second?');
+  assert.equal(await at(), 'H2:Second?');
+  await sleep(SETTLED);
+  await key('2');
+  assert.deepEqual([await at(), posts], ['o-2-0-1', []]);
+  await key('Enter');
+  await sleep(200);
+  assert.deepEqual(posts, [{ path: '/api/answer', job: '2', mark: 'm2', picks: [{ options: [1], text: '' }] }]);
+  publish(snapshot([one]));
+  await shows('First?');
+  assert.equal(await at(), 'H2:First?');
+  publish(snapshot([]));
+  await until(`!$('#front h2')`);
+  await until(`document.activeElement.tagName==='H1'`);
+  assert.equal(await at(), 'H1:No chats yet');
+  await key('/');
+  await until(`$('#panel').open`);
+  assert.equal(await at(), 'search');
+  await key('n');
+  assert.equal(await page(`return $('#search-text').value`), 'n'); // typing is typing
+});
+
+test('N goes through everybody who asks', async () => {
+  await open(snapshot(['1', '2', '3', '4', '5', '6'].map(id => waiting(id, question(`m${id}`, `Question ${id}?`)))));
+  await shows('Question 1?');
+  const seen = [];
+  for (let i = 0; i < 6; i++) { const next = await page(`return $('#line li span').innerText`); await key('n'); assert.equal(await page(`return $('#front h2').innerText`), next); seen.push(await page(`return $('#front h2').innerText.match(/\\d/)[0]`)); }
+  assert.deepEqual(seen, ['2', '3', '4', '5', '6', '1']);
+});
+
+test('a screen reader hears who asks, also when the number stays the same', async () => {
+  await open(snapshot([waiting('1', question('m1', 'First?'))]));
+  await until(`$('#say').textContent==='One chat is waiting for you. Chat 1: First?'`);
+  publish(snapshot([waiting('2', question('m2', 'Second?'))]));
+  await until(`$('#say').textContent==='One chat is waiting for you. Chat 2: Second?'`);
+});
+
+test('a permission shows the exact command and where the chat is', async () => {
+  const q = { ...question('m1', 'Wants your permission: Clean up'), kind: 'permission', held: null, parts: [], detail: 'rm -rf build &&\n  npm run migrate' };
+  await open(snapshot([{ ...waiting('1', q), place: '~/code/shop', app: 'terminal' }]));
+  await until(`$('#front .asks')`);
+  assert.deepEqual(await page(`return [$('#front .asks').textContent,$('#front .where').innerText,$('#front [data-do=pick]')]`), [q.detail, 'In a terminal, in ~/code/shop', null]);
+});
+
+test('the first steps are shown once', async () => {
+  await page(`localStorage.clear()`);
+  hookOn = false;
+  try {
+    await open(snapshot([]));
+    await until(`$('.welcome')`);
+    assert.deepEqual(await page(`return [...document.querySelectorAll('.welcome [role=switch]')].map(e=>e.getAttribute('aria-checked'))`), ['false', 'false']);
+    await page(`$('.welcome [data-name=hook]').click();`); await sleep(200);
+    assert.deepEqual(posts, [{ path: '/api/hook', on: true }]);
+    await page(`$('.welcome .main').click();`);
+    await until(`!$('.welcome')`);
+    await open(snapshot([])); await sleep(300);
+    assert.equal(await page(`return Boolean($('.welcome'))`), false);
+  } finally { hookOn = true; }
+});
+
+test('while the chats are being read the page says so and nothing else', async () => {
+  await page(`localStorage.clear()`);
+  await open({ ...snapshot([]), reading: { state: 'loading', unreadable: 0, reason: null } });
+  await sleep(200);
+  assert.deepEqual(await page(`return [$('#board').innerText.trim(),$('#front').innerText]`), ['Reading your chats', '']);
+});
+
+test('a notification about a chat that is gone opens its record', async () => {
+  await open(snapshot([]), 8, '&job=old-1');
+  await until(`$('#panel-title')?.innerText==='An old chat'`);
+});
+
+test('lists instead of the ship, and several questions under one headline', async () => {
+  const q = { ...question('m1', '1. Colour? 2. Size?'), parts: ['Colour?', 'Size?'].map(text => ({ text, multi: text === 'Size?', options: [option('One'), option('Two')] })) };
+  await open(snapshot([waiting('1', q)]));
+  await shows('2 questions for you');
+  assert.deepEqual(await page(`return [[...document.querySelectorAll('#front h3')].map(e=>e.innerText),$('#front .many').innerText]`), [['Colour?', 'Size?'], 'You can choose more than one.']);
+  await page(`$('[data-do=settings]').click();`);
+  await until(`$('[data-name=lists]')`);
+  await page(`$('[data-name=lists]').click();`);
+  assert.equal(await page(`return document.body.className.includes('compact')`), true);
+  await page(`$('[data-name=lists]').click();`);
+  assert.equal(await page(`return document.body.className.includes('compact')`), false);
 });
 
 test('pages left behind give their connection back', async () => { // six of them would block the seventh

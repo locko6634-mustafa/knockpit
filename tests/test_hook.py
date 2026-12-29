@@ -4,6 +4,8 @@ import http.client
 import io
 import json
 import os
+import re
+import shutil
 import shlex
 import signal
 import socket
@@ -329,8 +331,8 @@ class ProcessTest(HomeTest):
         self.server = None
 
     def spawn(self, *args, **more):
-        p = subprocess.Popen([sys.executable, "-P", "-m", "knockpit", *args], env=self.env, cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             **{**FLAGS, **more})
+        p = subprocess.Popen([sys.executable, "-P", "-m", "knockpit", *args], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             **{"cwd": self.home, **FLAGS, **more})
         self.addCleanup(self.end, p)
         return p
 
@@ -413,6 +415,41 @@ class ProcessTest(HomeTest):
             began = time.monotonic()
             self.silent(self.ask(record=False))
             self.assertLess(time.monotonic() - began, 8, state)
+
+    def test_stop_and_status(self):
+        self.assertEqual([self.spawn(x).wait(20) for x in ("status", "stop")], [1, 1])
+        self.start()
+        out, _ = self.spawn("status").communicate(timeout=20)
+        self.assertIn(f"127.0.0.1:{self.port}", out.decode())
+        self.assertEqual(self.spawn("stop").wait(20), 0)
+        self.assertEqual(self.server.wait(10), 0)
+        self.assertFalse((self.data / "server.json").exists())
+
+    def test_start_in_the_background(self):
+        p = self.spawn("--no-window", "--port", "0", "start")
+        out, err = p.communicate(timeout=40)
+        self.addCleanup(lambda: self.spawn("stop").wait(20))
+        self.assertEqual((p.returncode, err), (0, b""))
+        self.port, self.cookie = client.running_port(self.data), None
+        self.assertEqual(self.http("GET", "/" + re.search(r"http://[^/]+/(\S+)", out.decode())[1])[0], 303)
+        self.assertEqual(self.spawn("--no-window", "start").wait(20), 0)  # already running: only shows it
+        self.assertEqual(client.running_port(self.data), self.port)
+
+    def test_start_with_a_relative_data_folder(self):
+        self.env["KNOCKPIT_HOME"] = os.path.relpath(self.data, self.home)
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        shutil.copytree(self.data, elsewhere / self.env["KNOCKPIT_HOME"])
+        self.addCleanup(lambda: self.spawn("stop", cwd=elsewhere).wait(20))
+        self.assertEqual(self.spawn("--no-window", "--port", "0", "start", cwd=elsewhere).wait(40), 0)
+        self.assertEqual(self.spawn("status", cwd=elsewhere).wait(20), 0)
+
+    def test_data_folder_that_cannot_be_used(self):
+        (self.data / "file").write_text("x")
+        self.env["KNOCKPIT_HOME"] = str(self.data / "file")
+        out, err = self.spawn("--no-window").communicate(timeout=20)
+        self.assertIn(b"KNOCKPIT_HOME", err)
+        self.assertNotIn(b"Traceback", err)
 
     def test_answered_in_the_chat(self):
         self.start()

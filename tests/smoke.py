@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -34,12 +35,17 @@ def main():
             assert b"<title>Knockpit</title>" in browser.open(url, timeout=10).read()
             for path in ("js/main.js", "img/crew.png", "i18n/tr.json", "fonts/OFL-Figtree.txt"):
                 assert browser.open(f"{base}/{path}", timeout=10).status == 200, path
-            shot = json.load(browser.open(f"{base}/api/snapshot", timeout=10))
+            end = time.monotonic() + 30
+            while (shot := json.load(browser.open(f"{base}/api/snapshot", timeout=10)))["reading"]["state"] == "loading" and time.monotonic() < end:
+                time.sleep(0.2)
             names = {j["name"]: j["status"] for j in shot["jobs"]}
             assert names["Watering days"] == "done" and names["Member sign-in page"] == "waiting" and names["Vibration on phones"] == "problem", names
+            assert subprocess.run([shutil.which("knockpit"), "status"], env=env, timeout=30).returncode == 0
+            assert subprocess.run([shutil.which("knockpit"), "stop"], env=env, timeout=30).returncode == 0
+            assert p.wait(10) == 0
             print("ok:", names)
         finally:
-            p.terminate()
+            p.kill()
             p.wait(10)
 
 

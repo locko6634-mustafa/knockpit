@@ -138,7 +138,9 @@ def _event(j):
 
 
 def _key(j, kind, text):
-    return "|".join((j["id"], kind, (j.get("question") or {}).get("mark") or tx.mark(text), (j.get("since") or "") if kind in ("permission", "problem") else ""))
+    if kind in ("permission", "problem"):  # their texts are ours: another language must not make them new
+        return "|".join((j["id"], kind, "", j.get("since") or ""))
+    return "|".join((j["id"], kind, (j.get("question") or {}).get("mark") or tx.mark(text), ""))
 
 
 def _summary(ready):
@@ -210,15 +212,21 @@ def _windows(title, text, address, job_id):
 
 
 # ---- macOS, Linux ----
+def _apple(text):
+    """A string of AppleScript."""
+    return '"' + " ".join(_NOT_XML.sub(" ", text).split()).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _command(title, text):
-    """The text is always an argument, never part of a script."""
-    title, text = (_NOT_XML.sub(" ", m) for m in (title, text))
+    """(command, its input). On macOS the text goes through the input: everybody on the computer can see the arguments of a program.
+    notify-send only takes arguments, see "Security" in docs/how-it-decides.md."""
     if sys.platform == "darwin":
-        return ["osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, text]
+        return ["osascript", "-"], f"display notification {_apple(text)} with title {_apple(title)}\n".encode("utf-8")
+    title, text = (_NOT_XML.sub(" ", m) for m in (title, text))
     exe = shutil.which("notify-send")
     if not exe:
         raise NotifyError(tr("notify.missing"))
-    return [exe, "--app-name=Knockpit", "--", title, escape(text)]
+    return [exe, "--app-name=Knockpit", "--", title, escape(text)], None
 
 
 def send(title, text, address, job_id=None):
@@ -227,6 +235,7 @@ def send(title, text, address, job_id=None):
         _windows(title, text, address, job_id)
         return
     try:
-        subprocess.run(_command(title, text), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+        command, given = _command(title, text)
+        subprocess.run(command, **({"input": given} if given else {"stdin": subprocess.DEVNULL}), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
     except (OSError, subprocess.SubprocessError) as e:
         raise NotifyError(tr("notify.failed", error=type(e).__name__)) from None

@@ -1,5 +1,6 @@
 /* The ship. .wide: labels stand on the drawing, in a fixed 1366x728 frame that is zoomed as a whole. .compact: strip above lists. */
-.wide{overflow:hidden;display:grid;place-items:center;height:100dvh;padding-bottom:40px}
+html:has(> .wide){overflow:hidden} /* the deck is wider than the window on purpose; focus or a search in the page must not move it */
+.wide{overflow:clip;display:grid;place-items:center;height:100dvh;padding-bottom:40px}
 .wide #ship{position:relative;width:1366px;height:728px;flex:none}
 #deck{display:block;pointer-events:none}
 .wide #deck{position:absolute;left:-160px;top:0;width:1686px;height:728px}
@@ -11,7 +12,8 @@
 #board p{font-size:14.5px;line-height:20px}
 #board button{padding:0 9px;text-decoration:underline;text-decoration-color:#8074ab;text-underline-offset:3px}
 #board button:hover{color:#fff;text-decoration-color:currentColor}
-#board .notice{color:#ffb25e}
+#board h1:focus{outline:none}
+#board .notice{padding:0;background:none;color:#ffb25e}
 .wide #board{position:absolute;left:423px;top:0;width:520px;min-height:52px;padding:8px 14px 5px;z-index:6}
 /* labels */
 .wide #stations h2,.wide #pods h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -48,6 +50,7 @@
 .card .who span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:60px}
 .card h2{font-size:22px;line-height:26px;font-weight:800;margin:6px 0 2px;overflow-wrap:anywhere;text-wrap:balance}
 .card h2.medium{font-size:18.5px;line-height:23px}.card h2.long{font-size:16px;line-height:21px;max-height:190px;overflow:auto}
+.wide .card .last{position:sticky;bottom:-4px;z-index:1;margin:0 -6px -4px;padding:6px 6px 4px;background:var(--cream)} /* Send stays in sight while the answers scroll */
 .card>.small,.card>.hint,.card>.sent{margin-top:9px}
 .card.problem{background:#ffe3d6}
 .wide .card::before,.wide .card::after{content:"";position:absolute;clip-path:polygon(100% 0,100% 100%,68% 100%,68% 80%,34% 80%,34% 62%,0 62%,0 38%,34% 38%,34% 20%,68% 20%,68% 0)}
@@ -60,26 +63,26 @@
 #line h2{color:var(--yellow)}
 #line h2 button,#shelf h2 button{font:700 14px/20px Figtree,system-ui,sans-serif;color:var(--lilac);text-decoration:underline;text-underline-offset:3px;margin-left:9px}
 .wide #line h2,.wide #shelf h2{width:max-content;padding:0 9px;background:var(--night)}
-#line ol,#shelf ul{display:grid;gap:4px}
+#line ol,#shelf ul{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 .wide #line ol{margin-top:3px}
 #line li button{width:100%;padding:1px 10px 4px 17px;background:var(--cream);font-size:13.5px;line-height:15px;box-shadow:inset 7px 0 var(--c),inset 0 -3px var(--dust),var(--edge)}
 #line li b{font-size:15px;line-height:17px}
 #line li button.problem{background:#ffe3d6}
 #line li button:hover{background:var(--yellow)}
 /* finished work, on the left of the console */
-.wide #shelf ul{position:absolute;left:16px;top:660px;width:396px;grid-template-columns:1fr 1fr;gap:9px;z-index:3}
+.wide #shelf ul{position:absolute;left:16px;top:660px;width:396px;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;z-index:3}
 .wide #shelf h2{position:absolute;left:16px;top:632px;z-index:3}
 #shelf li{min-width:0}
 #shelf li button{position:relative;width:100%;min-height:46px;padding:4px 8px 6px 31px;background:var(--steel);font-size:13px;line-height:16px;box-shadow:inset 0 3px var(--steel-light),inset 0 -3px var(--steel-dark),var(--edge)}
 #shelf li button::before{content:"✓";position:absolute;inset:0 auto 0 0;width:23px;display:grid;place-items:center;background:var(--c);color:#fff;font-weight:800;box-shadow:inset 0 3px #fff5,inset 0 -3px #0004}
 #shelf li b{font-size:14.5px;line-height:18px}
 #shelf li button:hover{background:var(--steel-light)}
-.wide .fresh{position:absolute;left:8px;top:434px;max-width:212px;padding:3px 9px 5px;background:var(--mint);box-shadow:var(--edge);font-size:14px;line-height:18px;font-weight:700;z-index:4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.wide .fresh{position:absolute;left:8px;top:434px;max-width:212px;padding:3px 9px 0;border-bottom:5px solid var(--mint);background:var(--mint);box-shadow:var(--edge);font-size:14px;line-height:18px;font-weight:700;z-index:4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .fresh b{font:400 10px Pixel,Figtree,sans-serif}
 /* small screens */
 .compact{padding-bottom:calc(52px + env(safe-area-inset-bottom));background:var(--hull);color:var(--lilac)}
 .compact #ship{max-width:720px;margin:auto}
-.compact #deck{width:100%;height:clamp(150px,54vw,300px);object-fit:cover;object-position:38% 50%;box-shadow:0 2px var(--ink)}
+.compact #deck{width:100%;height:clamp(110px,min(54vw,38dvh),300px);object-fit:cover;object-position:38% 50%;box-shadow:0 2px var(--ink)}
 .compact #ship{display:flex;flex-direction:column}
 .compact #board{order:-1;padding:13px 12px 9px}
 .compact #board h1{line-height:23px;text-wrap:balance}
@@ -87,16 +90,16 @@
 .compact section:not(:empty){margin:16px 12px 0}
 .compact #ship section>h2{font:400 12px/28px Pixel,Figtree,sans-serif;color:var(--yellow)}
 .compact .card{color:var(--ink);margin:6px 8px 4px;padding:12px 14px 16px}
-.compact .card .who button{min-height:32px}
+.compact .card .who button{min-height:44px;border:0 solid transparent;border-block-width:7px;background-clip:padding-box}
 .compact .card .options button,.compact .card .small,.compact .card input{min-height:44px}
-.compact #line ol,.compact #shelf ul,.compact #stations ul,.compact #pods ul{display:grid;gap:9px}
+.compact #line ol,.compact #shelf ul,.compact #stations ul,.compact #pods ul{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
 .compact #line li button{min-height:50px;color:var(--ink)}
 .compact #stations li button,.compact #pods li button{width:100%;min-height:50px;padding:5px 12px 7px 17px;background:var(--night);color:#fff;font-size:14.5px;line-height:19px;box-shadow:inset 7px 0 var(--c),var(--edge)}
 .compact #stations b{font-size:16px;color:var(--c-light)}
 .compact #pods li button{box-shadow:var(--edge);color:var(--lilac)}
 .compact #shelf li button{min-height:50px;color:var(--ink)}
-.compact .fresh{color:var(--mint);font-weight:700}
+.compact .fresh{border:0;color:var(--mint);font-weight:700}
 .compact .chip{margin-top:9px;min-height:44px}
 .compact #bar{height:calc(48px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);font-size:14px;gap:0}
-.compact #bar button{padding:0 11px}
-@media (max-width:480px){.compact #bar .brand,.compact #bar .demo{display:none}.compact #bar button{flex:1;justify-content:center;text-align:center}}
+.compact #bar button,.compact #bar a{padding:0 11px}
+@media (max-width:480px){.compact #bar .brand,.compact #bar .demo{display:none}.compact #bar button,.compact #bar a{flex:1;justify-content:center;text-align:center;padding:0 5px;line-height:17px}}

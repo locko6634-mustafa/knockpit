@@ -87,7 +87,8 @@ class DoorTest(ServerTest):
 
     def test_other_methods(self):
         for method in ("PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"):
-            self.assertEqual(self.raw(method, "/api/settings", b"{}", self.page_headers())[0], 501, method)
+            # without a body: it would stay unread, and Windows sometimes throws the answer away then
+            self.assertEqual(self.raw(method, "/api/settings", None, self.page_headers())[0], 501, method)
 
     def test_body_size(self):
         for size, wanted in (("999999999", 413), (str(server.BODY_MAX + 1), 413), ("-1", 411), ("x", 411), ("\xb2", 413), (None, 411)):
@@ -386,6 +387,51 @@ class AppTest(ServerTest):
         self.assertEqual(replies, [{"state": "release"}])
         self.app.safe_scan()
         self.assertIsNone(self.job("w")["question"])
+
+    def test_two_windows_of_one_chat(self):
+        """The answer to one of them must not take the other from the screen."""
+        sizes = [{"question": "Which size?", "options": [{"label": "S"}, {"label": "L"}]}]
+        self.chat("w", [h.request(), h.tool("AskUserQuestion", {"questions": COLOURS}, key="a"), h.tool("AskUserQuestion", {"questions": sizes}, key="b")])
+        self.open_chat("w", "waiting")
+        replies = {}
+        ask = lambda key, q: replies.update({key: client.ask(self.port, "/hook/question", {"id": key, "chat": "w", "questions": q}, 30)})  # noqa: E731
+        threads = [threading.Thread(target=ask, args=x, daemon=True) for x in (("a", COLOURS), ("b", sizes))]
+        for t, n in zip(threads, (1, 2)):
+            t.start()
+            until(lambda n=n: len(self.held.waiting()) == n)
+        self.app.safe_scan()
+        q = self.job("w")["question"]
+        self.assertEqual((q["held"], q["text"]), ("b", "Which size?"))
+        self.assertEqual(self.post("/api/answer", {"job": "w", "mark": q["mark"], "picks": [{"options": [1], "text": ""}]}), (200, {"way": "direct"}))
+        self.chat("w", [h.result("b", h.NOW + 1)])
+        self.app.safe_scan()
+        q = self.job("w")["question"]
+        self.assertEqual((q["held"], q["text"]), ("a", "Which colour?"))
+        self.assertEqual(self.post("/api/answer", {"job": "w", "mark": q["mark"], "picks": [{"options": [0], "text": ""}]}), (200, {"way": "direct"}))
+        [t.join(5) for t in threads]
+        self.assertEqual({k: v["answers"] for k, v in replies.items()}, {"a": {"Which colour?": "Blue (Recommended)"}, "b": {"Which size?": "L"}})
+
+    def test_page_opens_before_the_chats_are_read(self):
+        app = server.App(self.web, self.port, self.api, self.auth)
+        s = app.snapshot()
+        self.assertEqual((s["reading"], s["jobs"], set(s)), ({"state": "loading", "unreadable": 0, "reason": None}, [], set(self.app.snapshot())))
+        app.safe_scan()
+        self.assertEqual((app.snapshot()["reading"]["state"], len(app.snapshot()["jobs"])), ("ok", 1))
+
+    def test_page_on_another_port_reads_nothing(self):
+        for path in ("/api/snapshot", "/events", "/api/search?q=x"):
+            self.assertEqual(self.raw("GET", path, headers={"Cookie": self.cookie, "Sec-Fetch-Site": "same-site"})[0], 403, path)
+
+    def test_a_slow_look_does_not_delay_the_next_for_long(self):
+        app, pauses = server.App(self.web, self.port, self.api, self.auth), []
+        with mock.patch.object(app, "safe_scan"), mock.patch.object(server.time, "monotonic", side_effect=[0, 0.1, 10, 11, 100, 200]), \
+                mock.patch.object(app.stopping, "wait", side_effect=lambda t: pauses.append(t) or len(pauses) > 3):
+            app._scan_loop()
+        self.assertEqual(pauses, [0, 1.0, 4, server.PAUSE_MAX])
+
+    def test_cookie_ends_with_the_server(self):
+        """Another program could take the port and be asked by a page that is still open."""
+        self.assertFalse(Auth(load_key(self.data)).cookie_ok(self.auth.cookie))
 
     def test_background_threads(self):
         """The loops see a change, notify about it and end when the server stops."""

@@ -6,7 +6,9 @@ import logging.handlers
 import os
 import shlex
 import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import DEFAULT_PORT, VERSION, client, hook, links, notify, window
@@ -38,7 +40,10 @@ def _parser():
     ap.add_argument("--port", type=_port, default=DEFAULT_PORT, help=f"default: {DEFAULT_PORT}")
     ap.add_argument("--no-window", action="store_true", help="do not open a window, print the address")
     ap.add_argument("--demo", action="store_true", help="made-up chats; reads and changes nothing")
-    sub = ap.add_subparsers(dest="command", metavar="{hook}")
+    sub = ap.add_subparsers(dest="command", metavar="{start,stop,status,hook}")
+    sub.add_parser("start", help="run in the background, so the terminal can be closed")
+    sub.add_parser("stop", help="stop it, also before an update")
+    sub.add_parser("status", help="is it running?")
     h = sub.add_parser("hook", help="answer question windows from the screen (optional)")
     h.add_argument("action", choices=("install", "remove", "status", "run"), help="'run' is what Claude Code starts")
     h.add_argument("--project", metavar="DIR", help="only for this project (.claude/settings.local.json) instead of all of them")
@@ -53,9 +58,59 @@ def main(argv=None):
         if stream and hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     try:
+        if args.command:
+            return {"start": _start, "stop": _stop, "status": _status}[args.command](args)
         return _demo(args) if args.demo else _serve(args)
     except KeyboardInterrupt:
         return 0
+
+
+def _running():
+    """Port of the server of this data folder, or None."""
+    port = client.running_port()
+    return port if port and client.known(port) else None
+
+
+def _status(args):
+    Settings(data_folder())
+    port = _running()
+    print(tr("cli.isrunning", url=f"http://127.0.0.1:{port}/") if port else tr("cli.notrunning"))
+    return 0 if port else 1
+
+
+def _stop(args):
+    Settings(data_folder())
+    port = _running()
+    if not port or not client.ask(port, "/hook/stop", {}, 5):
+        print(tr("cli.notrunning"))
+        return 1
+    end = time.monotonic() + 10
+    while client.running_port() == port and time.monotonic() < end:
+        time.sleep(0.1)
+    print(tr("cli.stopped"))
+    return 0
+
+
+def _start(args):
+    """Starts a server without a terminal, then shows it like a second `knockpit`."""
+    Settings(data_folder())
+    if not _running():
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        env = dict(os.environ)  # the new process starts in another folder: a relative path would mean something else there
+        env.update((k, str(folder())) for k, folder in (("KNOCKPIT_HOME", data_folder), ("CLAUDE_CONFIG_DIR", claude_folder)) if env.get(k))
+        p = subprocess.Popen([sys.executable, *hook.ARGS[:3], "--no-window", "--port", str(args.port)], cwd=Path.home(), env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+        end = time.monotonic() + 20
+        while not _running() and p.poll() is None and time.monotonic() < end:
+            time.sleep(0.2)
+    port = _running()
+    reply = client.ask(port, "/hook/ticket", {}, 5) if port else None
+    if not reply:
+        print(tr("cli.failed"), file=sys.stderr)
+        return 1
+    _show(args, reply["url"])
+    print(tr("cli.started"))
+    return 0
 
 
 def _quoted(path):
@@ -98,9 +153,9 @@ def _busy(port):
     return 1
 
 
-def _show(args, url):
+def _show(args, url, message="cli.address"):
     if args.no_window or not window.open_window(url):
-        print(tr("cli.address", url=url), flush=True)
+        print(tr(message, url=url), flush=True)
     else:
         print(tr("cli.running", url=url.split("?")[0]), flush=True)
 
@@ -111,7 +166,7 @@ def _demo(args):
         return _busy(args.port)
     port = httpd.server_address[1]
     httpd.app = App(WEB, port)
-    _show(args, f"http://127.0.0.1:{port}/?demo")
+    _show(args, f"http://127.0.0.1:{port}/?demo", "cli.demo")
     try:
         httpd.serve_forever()
     finally:
@@ -130,7 +185,12 @@ def _log_to(folder):
 
 
 def _serve(args):
-    folder = private_folder(data_folder())
+    try:
+        folder = private_folder(data_folder())
+        key = load_key(folder, create=True)
+    except OSError as e:
+        print(tr("cli.folder", folder=data_folder(), error=e.strerror or type(e).__name__), file=sys.stderr)
+        return 1
     settings = Settings(folder)
     other = client.running_port(folder)
     if other and client.known(other, folder):  # one server for a data folder: the hook looks for one only
@@ -146,7 +206,7 @@ def _serve(args):
             return 0
         return _busy(args.port)
     _log_to(folder)
-    port, auth, held = httpd.server_address[1], Auth(load_key(folder, create=True)), Held()
+    port, auth, held = httpd.server_address[1], Auth(key), Held()
     projects = claude_folder() / "projects"
     agents = Agents(claude_folder() / "sessions", settings)
     store = Store(projects, settings, agents=agents.latest, held=held.open, own_dismissed=folder / "dismissed.json")
@@ -156,8 +216,7 @@ def _serve(args):
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # `kill` cleans up like Ctrl+C
     started = False
     try:
-        app.safe_scan()
-        app.start()
+        app.start()  # the chats are read in the background: the window does not wait for them
         write_private(state, json.dumps({"port": port, "pid": os.getpid()}))
         started = True
         log.info("started on 127.0.0.1:%s", port)

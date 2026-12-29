@@ -6,12 +6,12 @@ from pathlib import Path
 def data_folder():
     """Settings, search index and keys of Knockpit. Not in AppData: programs started by the Claude desktop app see a private copy of it."""
     own = os.environ.get("KNOCKPIT_HOME")
-    return Path(own) if own else Path.home() / ".knockpit"
+    return Path(own).absolute() if own else Path.home() / ".knockpit"
 
 
 def claude_folder():
     own = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(own) if own else Path.home() / ".claude"
+    return Path(own).absolute() if own else Path.home() / ".claude"
 
 
 def private_folder(path):

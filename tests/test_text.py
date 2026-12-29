@@ -1,3 +1,4 @@
+import time
 import unittest
 
 import helpers  # noqa: F401  (path setup)
@@ -183,6 +184,26 @@ class FindQuestionTest(LangTest):
 
     def test_mark(self):
         self.assertEqual(tx.mark("a"), "ca978112ca1b")
+
+
+class TimeTest(unittest.TestCase):
+    def test_no_message_stops_the_program(self):
+        """These took from seconds to minutes before every pattern was limited."""
+        for piece in ("[", "+", "<b ", "[a](", " __a", "~~a", "let me know if ", "ask if ", "ask-if-", "ask-when_", "tell me should ", "if any ", "senin karar ", "?", "? ", "` ", "/", "a/", "C:\\", "*a ", "deadbee1 ", ", ", "| ", "\n \n", "."):
+            text = piece * (50_000 // len(piece))
+            began = time.process_time()
+            for work in (tx.plain, tx.clean.__wrapped__, tx.pathless.__wrapped__, tx.find_question, tx.split_question.__wrapped__, tx.question_text):
+                work(text)
+            self.assertLess(time.process_time() - began, 5, repr(piece))
+
+    def test_polite_ending_of_any_length(self):
+        far = "and so on " * 60
+        for text, polite in ((f"Let me know {far} if you {far} have any questions?", True), ("Ask me. If there are any questions, what then?", False), ("Shall I ask if they want it?", False),
+                             ("Should any questions go to the team, or shall I tell me?", False)):
+            self.assertEqual(tx.find_question(text), None if polite else text)
+
+    def test_a_question_at_the_end_of_a_very_long_message(self):
+        self.assertEqual(tx.find_question("word " * 20_000 + "\n\nShall I go on?"), "Shall I go on?")
 
 
 if __name__ == "__main__":

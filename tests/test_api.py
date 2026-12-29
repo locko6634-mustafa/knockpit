@@ -160,7 +160,8 @@ class ApiTest(ServerTest):
         with mock.patch.object(hook, "_works", return_value=True):
             code, v = self.post("/api/hook", {"on": True})
         self.assertEqual((code, v["hook"]["on"], v["hook"]["error"]), (200, True, None))
-        self.assertNotIn(str(self.tmp), json.dumps(v))
+        rest = json.dumps({**v, "claude": v["claude"]["found"]})  # only claude.folder says where it is
+        self.assertNotIn(json.dumps(str(self.tmp))[1:-1], rest)
         self.assertTrue(hook.installed())
         self.assertEqual(self.post("/api/hook", {"on": False})[1]["hook"]["on"], False)
         self.assertEqual(json.loads(path.read_text("utf-8")), {"model": "opus"})
@@ -229,17 +230,26 @@ class ApiTest(ServerTest):
 
     # ---- search, history, usage ----
     def test_search_history_chat(self):
-        self.assertEqual([r["id"] for r in self.get("/api/search?q=colour")[1]["results"]][:1], ["choice"])
+        self.assertEqual({r["id"] for r in self.get("/api/search?q=colour")[1]["results"]}, {"choice", "window"})
         self.assertEqual(self.get("/api/search?q=")[1]["results"], [])
         history = self.get("/api/history")[1]
         everyone = {"choice", "guess", "busy", "permit", "window", "finished", "old", "moved"}
         self.assertEqual({c["id"] for d in history["days"] for c in d["chats"]}, everyone)
         self.assertEqual({c["id"] for d in self.get(f"/api/history?before={history['days'][0]['day']}")[1]["days"] for c in d["chats"]}, {"old"})
         self.assertEqual(self.get("/api/history?before=%00x")[0], 200)
+        self.assertTrue(history["end"])
+        with mock.patch("knockpit.api.HISTORY_DAYS", 1):
+            first = self.get("/api/history")[1]
+            self.assertEqual((len(first["days"]), first["end"]), (1, False))
+            self.assertTrue(self.get(f"/api/history?before={first['days'][0]['day']}")[1]["end"])
         code, c = self.get("/api/chat/finished")
         self.assertEqual((code, len(c["files"]), c["command"], c["projectName"]), (200, 4, "claude --resume finished", "Sample project"))
         self.assertEqual(self.get("/api/chat/none")[0], 404)
-        for v in (c, history, self.get("/api/snapshot")[1], self.get("/api/about")[1], self.get("/api/search?q=files")[1]):
+        snapshot, about = self.get("/api/snapshot")[1], self.get("/api/about")[1]
+        places = {j["id"]: j.pop("place") for j in snapshot["jobs"]}  # the one path that is shown: where to find the chat
+        self.assertEqual((places["choice"], places["moved"]), (str(self.project), "/missing/moved-project"))
+        self.assertTrue(about["claude"].pop("folder").endswith("claude"))
+        for v in (c, history, snapshot, about, self.get("/api/search?q=files")[1]):
             self.assertNotIn(self.tmp.name, json.dumps(v, ensure_ascii=False))
 
     def test_usage(self):
@@ -248,7 +258,7 @@ class ApiTest(ServerTest):
         self.archive.scan()
         (limit,) = self.get("/api/usage")[1]["limits"]
         self.assertEqual(limit["time"], h.iso(h.NOW))
-        self.assertIn("3pm", limit["resets"])
+        self.assertEqual(limit["resets"], "3pm")
 
     def test_folder_outside_home_shows_only_the_name(self):
         self.assertEqual(self.get("/api/about")[1]["hook"]["file"], "settings.json")

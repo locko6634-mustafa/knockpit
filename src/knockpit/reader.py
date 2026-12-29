@@ -22,17 +22,14 @@ RESTART_GAP = 15 * 60            # work that resumes this long after a finished 
 _TOOL_ID = re.compile(rb'"tool_use_id"\s*:\s*"([^"\\]+)"')
 _ROW_ID = re.compile(rb'"uuid"\s*:\s*"([^"\\]+)"')
 _STAMP = re.compile(rb'"timestamp"\s*:\s*"([^"\\]+)"')
-_COMMAND = re.compile(r"<command-name>\s*([^<]+?)\s*</command-name>")
-_COMMAND_ARGS = re.compile(r"<command-args>\s*([^<]*?)\s*</command-args>")
 _SURROGATE = re.compile(rb"\\u[dD][89a-fA-F]|\xed[\xa0-\xbf]")
 # In an assistant row `message` (with its own "type":"message") comes before the row's "type": whichever field shows first decides
 _ROW_HEAD = re.compile(rb'"(message|attachment)"\s*:\s*\{|"type"\s*:\s*"([a-z_-]+)"')
 _SIDE = re.compile(rb'"isSidechain"\s*:\s*true')
 _TEMP = re.compile(r"[\\/]AppData[\\/]Local[\\/]Temp(?:[\\/]|$)|^(?:/private)?/(?:tmp|var/folders)(?:/|$)", re.I)
-REMINDER = re.compile(r"<system-reminder[^>]*>.*?</system-reminder[^>]*>", re.S)
 _WORKTREE = re.compile(r"^(.*?)[\\/]\.claude[\\/]worktrees(?:[\\/]|$)", re.I)
 _TASK_NO = re.compile(r"#(\d+)")
-_RECOMMENDED = re.compile(r"\s*[(\[](?:recommended|önerilen|öneri)[)\]]\s*$", re.I)
+_RECOMMENDED = re.compile(r"[(\[](?:recommended|önerilen|öneri)[)\]]\s*$", re.I)
 
 WRITERS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 SEARCHERS = {"Read", "Grep", "Glob", "WebSearch", "WebFetch", "ToolSearch"}
@@ -93,6 +90,27 @@ def flat_text(content):
     return ""
 
 
+def without_reminders(text):
+    """Without what Claude Code adds between <system-reminder> tags. Searched by hand: as one pattern, a text full of open tags takes minutes."""
+    out, at = [], 0
+    while (start := text.find("<system-reminder", at)) >= 0:
+        end = start
+        for part in (">", "</system-reminder", ">"):
+            end = text.find(part, end)
+            if end < 0:
+                return "".join(out) + text[at:]
+        out.append(text[at:start])
+        at = end + 1
+    return "".join(out) + text[at:]
+
+
+def between(text, tag):
+    """The text in the first <tag>...</tag>, or None."""
+    start = text.find(f"<{tag}>")
+    end = text.find(f"</{tag}>", start) if start >= 0 else -1
+    return text[start + len(tag) + 2:end].strip() if end >= 0 else None
+
+
 def message_kind(origin, content, meta=False):
     """What a user row means: request | scheduled | report | notice | interrupted | None (ignored)."""
     kind = origin.get("kind") if isinstance(origin, dict) else None
@@ -104,7 +122,7 @@ def message_kind(origin, content, meta=False):
         return "scheduled" if origin.get("subkind") == "scheduled-trigger" or origin.get("fireReason") == "scheduled" else "notice"
     if kind or meta:
         return None
-    m = REMINDER.sub("", flat_text(content)).strip()
+    m = without_reminders(flat_text(content)).strip()
     if m.startswith("[Request interrupted"):
         return "interrupted"
     if m.startswith("<task-notification"):
@@ -241,7 +259,7 @@ def window_question(questions, reason=None):
         for o in q.get("options") if isinstance(q.get("options"), list) else ():
             o = o if isinstance(o, dict) else {}
             raw = tx.as_written(o.get("label"), tx.WINDOW_MAX)
-            options.append({"name": _RECOMMENDED.sub("", raw) or "-", "recommended": bool(_RECOMMENDED.search(raw)),
+            options.append({"name": _RECOMMENDED.sub("", raw).rstrip() or "-", "recommended": bool(_RECOMMENDED.search(raw)),
                             "description": tx.as_written(o.get("description"), tx.WINDOW_MAX) or None})
         parts.append({"text": tx.as_written(q["question"], tx.WINDOW_MAX), "multi": q.get("multiSelect") is True, "options": options})
     if len(parts) == 1:
@@ -251,6 +269,13 @@ def window_question(questions, reason=None):
         text = " ".join(f"{i}. {tx.shorten(p['text'], share)}" for i, p in enumerate(parts, 1))
     return {"text": text, "certain": True, "kind": "question", "window": True, "parts": parts,
             "reason": tx.shorten(tx.clean(reason), tx.LONG_MAX) or None}
+
+
+APPS = (("desktop", "desktop"), ("vscode", "ide"), ("jetbrains", "ide"), ("sdk", None), ("cli", "terminal"))
+DETAIL_MAX = 2000   # characters of a command that waits for permission
+DETAIL_TOOLS = 10
+PLAN_MAX = 500      # steps; a longer plan is cut
+TRACE = 64
 
 
 class Turn:
@@ -265,9 +290,9 @@ class Turn:
         self.tool = None         # (name, time)
         self.agents = set()      # tool ids of started helpers and helpers that were messaged
         self.windows = {}        # unanswered question windows: id -> question
-        self.answered = {}       # question windows whose result has arrived: id -> time
+        self.answered = {}       # question windows whose result has arrived: id -> (time, their questions)
         self.asked = []          # their texts: the same question asked again is a new one
-        self.open = {}           # tools without a result: id -> description
+        self.open = {}           # tools without a result: id -> (description, what exactly it does)
         self.done, self.done_at = False, None
         self.error = None        # (code, text, time)
         self.cut = None          # (reason, time): the last answer stopped before it was complete
@@ -287,10 +312,13 @@ class ChatReader:
 
     def _reset(self):
         self._offset = None      # None: not read yet
+        self._trace = b""        # the last bytes that were read
         self._buffer = b""
         self._huge = None        # (head, tail) of a very long line still being read
-        self.title = None
+        self.title = None        # given by the person
+        self.own_title = None    # made by Claude Code
         self.folder = self.first_cwd = self._last_cwd = None
+        self.app = None          # where the chat was last used: terminal, desktop, ide
         self.start = None
         self.first_request = ""
         self._start_known = False
@@ -317,7 +345,7 @@ class ChatReader:
         try:
             size = os.stat(self.path).st_size
             with open(self.path, "rb") as f:
-                if self._offset is not None and size < self._offset:  # rewritten
+                if self._offset is not None and (size < self._offset or self._replaced(f)):  # rewritten
                     self._reset()
                 first = self._offset is None
                 if first:
@@ -329,6 +357,7 @@ class ChatReader:
                 f.seek(self._offset)
                 while piece := f.read(1 << 20):
                     self._offset += len(piece)
+                    self._trace = (self._trace + piece)[-TRACE:]
                     self._take(piece)
                 if first and start:
                     self._older_files(f, start, files_since)
@@ -337,6 +366,11 @@ class ChatReader:
             return False
         self.error = None
         return True
+
+    def _replaced(self, f):
+        """Are the last bytes that were read still there? A file can also be written again and be longer than before."""
+        f.seek(self._offset - len(self._trace))
+        return f.read(len(self._trace)) != self._trace
 
     def _find_start(self, f, size):
         """Going back from the end: the oldest of where the last request, the last step list and the title are."""
@@ -355,6 +389,8 @@ class ChatReader:
     def _look(s, at, found):
         if "title" not in found and b'"customTitle"' in s:
             found["title"] = at
+        if "own_title" not in found and b'"aiTitle"' in s:
+            found["own_title"] = at
         if "plan" not in found and b'"tool_use"' in s:
             if b"update_plan" in s and b'"items"' in s or b'"TodoWrite"' in s and b'"todos"' in s:
                 found["plan"] = at
@@ -401,10 +437,9 @@ class ChatReader:
             raw = flat_text(d["attachment"].get("prompt"))
         else:
             raw = flat_text(d["message"].get("content") if isinstance(d.get("message"), dict) else None)
-        raw = REMINDER.sub("", raw[:20000]).strip()
-        if command := _COMMAND.search(raw):
-            args = _COMMAND_ARGS.search(raw)
-            raw = f"{command.group(1)} {args.group(1) if args else ''}".strip()
+        raw = without_reminders(raw)[:20000].strip()
+        if command := between(raw, "command-name"):
+            raw = f"{command} {between(raw, 'command-args') or ''}".strip()
         return raw[:300]
 
     def _take(self, piece):
@@ -436,7 +471,7 @@ class ChatReader:
             s = s.lstrip(b"\0")
             if s[:1] != b"{" or s.rstrip()[-1:] != b"}":
                 return
-        if not (b'"assistant"' in s or b'"user"' in s or b'"queued_command"' in s or b'"customTitle"' in s or b"stop_hook_summary" in s):
+        if not (b'"assistant"' in s or b'"user"' in s or b'"queued_command"' in s or b'"customTitle"' in s or b'"aiTitle"' in s or b"stop_hook_summary" in s):
             return
         try:
             self._parse(s)
@@ -483,11 +518,18 @@ class ChatReader:
             if isinstance(title, str) and title.strip():
                 self.title = title.strip()
             return
+        if kind == "ai-title":
+            title = d.get("aiTitle")
+            if isinstance(title, str) and title.strip():
+                self.own_title = title.strip()
+            return
         if kind == "system" and d.get("subtype") == "stop_hook_summary" and self.turn.stream:
             self.turn.done, self.turn.done_at, self.turn.stream = True, self.turn.stream, None  # the turn really ended
         if kind not in ("user", "assistant", "attachment"):
             return
         self._take_folder(d)
+        if isinstance(d.get("entrypoint"), str):
+            self.app = next((v for k, v in APPS if k in d["entrypoint"]), None)
         z = parse_time(d.get("timestamp"))
         if kind == "attachment":
             if line_kind(d) == "request":
@@ -568,7 +610,7 @@ class ChatReader:
                 self.turn.done, self.turn.done_at = True, box
             self.turn.open.pop(k, None)
             if w := self.turn.windows.pop(k, None):
-                self.turn.answered[k] = z
+                self.turn.answered[k] = z, {q["question"] for q in w["questions"] if isinstance(q, dict) and isinstance(q.get("question"), str)}
                 self.turn.asked.append(window_question(w["questions"])["text"])
 
     def _assistant(self, d, message, content, z):
@@ -597,15 +639,12 @@ class ChatReader:
                 self._tool(b, z, d.get("cwd"))
         if not text:
             return
-        question = tx.find_question(text)
         ended = not uses_tool and stop in ("end_turn", "stop_sequence")
         if stop is None and not uses_tool:
             t.stream = z  # may be a row written while streaming
         # a question asked in the middle of a turn is dropped when more text follows
         t.questions = [s for s in t.questions if not s.get("midway")]
-        if question:
-            t.questions.append({"time": z, "source": "text", "mark": tx.mark(question), "text": question,
-                                "context": text.replace(question, " ", 1)[:4000], "midway": not ended})
+        t.questions.append({"time": z, "source": "text", "full": text, "midway": not ended})  # looked at only when somebody asks: see _asked
         t.last_text = text[:4000]
         if ended:
             t.done, t.done_at = True, z
@@ -618,7 +657,7 @@ class ChatReader:
             given = {}
         about = given.get("description") if isinstance(given.get("description"), str) else None
         if isinstance(key, str):
-            t.open[key] = about
+            t.open[key] = name, about, self._exactly(given)
         short = name.rsplit("__", 1)[-1]
         if short == "update_plan":
             self._plan(given, z)
@@ -640,12 +679,23 @@ class ChatReader:
         else:
             t.tool = (name, z)
             if name in ("Bash", "PowerShell") and about:
-                if tidy := tx.shorten(tx.clean(about), tx.STEP_MAX):
-                    t.command = (tidy, z)
+                t.command = (about, z)
             elif name in ("Agent", "Task"):
                 t.agents.add(key)
             elif name == "SendMessage" and isinstance(given.get("to"), str):
                 t.agents.add(given["to"])
+
+    @staticmethod
+    def _exactly(given):
+        """The command, file or address of a tool, word for word: this is what a permission is about."""
+        found = next((given[k] for k in ("command", "file_path", "notebook_path", "url") if isinstance(given.get(k), str) and given[k].strip()), None)
+        if not found:
+            return None
+        found = found.strip()
+        if len(found) <= DETAIL_MAX:
+            return found
+        half = DETAIL_MAX // 2  # the end stays too: that is where the surprise would be
+        return f"{found[:half]}\n[… {len(found) - 2 * half} …]\n{found[-half:]}"
 
     @staticmethod
     def _step(text, state="left", active=None, number=None):
@@ -654,7 +704,7 @@ class ChatReader:
 
     def _set_plan(self, given, z, active=None):
         rows = [self._step(o["content"], STATES.get(str(o.get("status")), "left"), o.get(active) if active else None)
-                for o in given if isinstance(o, dict) and isinstance(o.get("content"), str)]
+                for o in given[:PLAN_MAX] if isinstance(o, dict) and isinstance(o.get("content"), str)]
         if given and not rows:
             self.turn.unknown += 1
             return
@@ -668,13 +718,16 @@ class ChatReader:
         if name == "TaskCreate":
             if not isinstance(given.get("subject"), str):
                 return
-            if self.plan is None or self.plan_old or all(a[1] == "done" for a in self.plan) or any(a[3] is None and a not in self._creating.values() for a in self.plan):
-                self.plan = [a for a in self.plan or () if a[1] != "done" and a[3] is not None]  # a finished list is over, a new one starts
+            if self.plan is None or self.plan_old or all(a[1] == "done" for a in self.plan) or any(a[3] is None for a in self.plan):
+                self.plan = [a for a in self.plan or () if a[1] != "done" and a[3]]  # a finished list is over, a new one starts
+            if len(self.plan) >= PLAN_MAX:
+                return
             row = self._step(given["subject"], "left", given.get("activeForm"))
+            row[3] = ""  # its number comes with the result
             self.plan.append(row)
             self._creating[key] = row
         else:
-            row = next((a for a in self.plan or () if a[3] is not None and a[3] == str(given.get("taskId", "")).lstrip("#")), None)
+            row = next((a for a in self.plan or () if a[3] and a[3] == str(given.get("taskId", "")).lstrip("#")), None)
             if row is None:
                 return  # the task was created before the part that was read
             status = given.get("status")
@@ -693,6 +746,7 @@ class ChatReader:
         row = self._creating.pop(block.get("tool_use_id"), None)
         if row is None:
             return
+        row[3] = None
         task = extra.get("task") if isinstance(extra, dict) else None
         found = _TASK_NO.search(flat_text(block.get("content")))
         if isinstance(task, dict) and task.get("id") is not None:
@@ -757,7 +811,7 @@ class ChatReader:
         if self._files_new:
             self.files, self.files_note, self._files_new, self._files_cut = [], None, False, False
             self.file_paths = {}
-        self.files += [a for a in names if a not in self.files]
+        self.files += [a for a in names if a not in self.file_paths]  # the same names as in `files`, but quick to look up
         self.file_paths.update(names)
         self.files_note = note or self.files_note
         self.files_time = z
@@ -800,10 +854,20 @@ class ChatReader:
         return ((self._messages > 0 and self._known == 0) or self.turn.unknown > 0
                 or (self._lines > 50 and self._messages == 0 and self.last is None))
 
+    @staticmethod
+    def _asked(entry):
+        """Does this text ask something? Found out once, and only for the texts that are still in question."""
+        if "mark" not in entry:
+            full = entry.pop("full")
+            found = tx.find_question(full)
+            entry.update(mark=found and tx.mark(found), text=found, context=full.replace(found, " ", 1)[:4000] if found else "")
+        return entry["mark"] is not None
+
     def question(self, dismissed=None):
         """(time, question) that is still open, or None. The end-of-turn box wins over text. A dismissed question closes the ones before it."""
         t = self.turn
-        candidates = t.questions
+        halfway = t.interrupted or t.error or not t.done and not t.stream  # then "Is it running? Let me check." asked nobody
+        candidates = [s for s in t.questions if (s["source"] == "box" or self._asked(s)) and not (halfway and s.get("midway"))]
         for i in range(len(candidates) - 1, -1, -1):
             if dismissed and candidates[i]["mark"] == dismissed:
                 candidates = candidates[i + 1:]
@@ -816,7 +880,7 @@ class ChatReader:
             return None
         names = [tr(f"action.{n}") if kind == "action" and n in BOX_ACTIONS else n.replace("_", " ") if kind == "action" else n
                  for kind, n in chosen.get("names", ())]
-        names = [n for n in (_RECOMMENDED.sub("", tx.as_written(n, tx.WINDOW_MAX)) for n in names) if n]
+        names = [n for n in (_RECOMMENDED.sub("", tx.as_written(n, tx.WINDOW_MAX)).rstrip() for n in names) if n]
         text, rest = (chosen["text"], "") if chosen["source"] == "box" else tx.split_question(chosen["text"])
         text = tx.as_written(text, tx.WINDOW_MAX) if chosen["source"] == "box" else tx.question_text(text)
         return chosen["time"], {
@@ -832,11 +896,14 @@ class ChatReader:
         return w["time"], window_question(w["questions"], self.turn.last_text)
 
     def open_action(self):
-        """Description of the last tool without a result (for a permission window)."""
-        for a in reversed(list(self.turn.open.values())):
-            if tidy := tx.shorten(tx.clean(a or ""), tx.STEP_MAX):
-                return tidy
-        return None
+        """(description, exact words) of the tool without a result, for a permission window. With several of them the record does not say
+        which one is asked about: then the text names none, and all are shown. A tool without a command, file or address is shown by its name."""
+        found = list(self.turn.open.values())
+        shown = [exact or ": ".join(filter(None, (tx.as_written(name, tx.OPTION_MAX), tx.as_written(about, tx.LONG_MAX)))) for name, about, exact in found[:DETAIL_TOOLS]]
+        if len(found) > DETAIL_TOOLS:
+            shown.append(f"[… +{len(found) - DETAIL_TOOLS} …]")
+        about = tx.shorten(tx.clean(found[0][1] or ""), tx.STEP_MAX) if len(found) == 1 else ""
+        return about or None, "\n\n".join(shown) or None
 
     def steps(self):
         return [{"text": a[0], "state": "left" if a[1] == "now" and self.plan_old else a[1]} for a in self.plan or () if a[0]]
@@ -847,8 +914,8 @@ class ChatReader:
             step = next((a[2] or a[0] for a in self.plan if a[1] == "now"), None)
             if step:
                 return {"text": step, "time": iso(self.plan_time), "source": "step"}
-        if t.command:
-            return {"text": t.command[0], "time": iso(t.command[1]), "source": "command"}
+        if t.command and (tidy := tx.shorten(tx.clean(t.command[0]), tx.STEP_MAX)):
+            return {"text": tidy, "time": iso(t.command[1]), "source": "command"}
         name, z = t.tool or ("", self.last)
         return {"text": tr("current.edit" if name in WRITERS else "current.search" if name in SEARCHERS else "current.work"), "time": iso(z), "source": "general"}
 

@@ -20,25 +20,24 @@ const live = {
   /** Live stream; if it breaks the snapshot is polled, and if both are silent `lost` is told. Browsers allow six connections to a server, over all tabs
    *  and pages kept for the back button. So only a page that is looked at holds a stream; a hidden one asks now and then. */
   connect({ data, lost, unknown }) {
-    let source, wait = 1000, latest = 0, open = false, silence = 0, next = 0, asking = false, stopped = false;
+    let source, wait = 1000, latest = 0, open = false, silence = 0, next = 0, asking = false;
     const got = s => { clearTimeout(silence); silence = 0; latest = Date.now(); data(s); };
     const quiet = () => { silence ||= setTimeout(lost, latest ? PATIENCE : 0); };
     async function poll() {
-      if (asking || stopped) return;
+      if (asking) return;
       asking = true;
       try { got(await live.get('/api/snapshot')); } catch (e) {
-        if (e.status === 401) { stopped = true; source?.close(); unknown(); } else quiet();
+        if (e.status === 401) { clearTimeout(silence); silence = 0; unknown(); } else quiet(); // asked again: after a restart the window that `knockpit` opens lets this one in too
       } finally { asking = false; }
     }
     function check() {
       clearTimeout(next);
-      if (stopped) return;
       const every = document.hidden ? HIDDEN : open ? CHECK : POLL;
       if (Date.now() - latest >= every - 500) poll();
       next = setTimeout(check, every);
     }
     function start() {
-      if (stopped || document.hidden || source && source.readyState !== EventSource.CLOSED) return;
+      if (document.hidden || source && source.readyState !== EventSource.CLOSED) return;
       source = new EventSource('/events');
       source.addEventListener('open', () => { open = true; wait = 1000; });
       source.addEventListener('snapshot', e => got(JSON.parse(e.data)));

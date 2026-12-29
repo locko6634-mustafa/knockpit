@@ -7,6 +7,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="See what every Claude Code chat on your computer is doing, and which one is waiting for you.">
+<meta property="og:title" content="Knockpit: which Claude Code chat is waiting for you?">
+<meta property="og:description" content="Every chat is a crew member of a small spaceship. The one at your console has a question; answer it right there.">
+<meta property="og:image" content="https://raw.githubusercontent.com/locko6634-mustafa/knockpit/main/docs/img/deck.png">
 <title>Knockpit</title>
 <link rel="icon" href="img/icon.png">
 <link rel="stylesheet" href="css/base.css">
@@ -18,7 +21,7 @@
 <body>
 <main id="ship">
   <canvas id="deck" width="843" height="364" aria-hidden="true"></canvas>
-  <header id="board" aria-live="polite"></header>
+  <header id="board"></header>
   <section id="front"></section>
   <section id="line"></section>
   <section id="stations"></section>
@@ -29,6 +32,7 @@
 <dialog id="room" aria-labelledby="room-title"></dialog>
 <dialog id="panel" aria-labelledby="panel-title"></dialog>
 <dialog id="viewer" aria-labelledby="viewer-title"></dialog>
+<p id="say" class="hidden" role="status"></p>
 <noscript>Knockpit needs JavaScript.</noscript>
 </body>
 </html>

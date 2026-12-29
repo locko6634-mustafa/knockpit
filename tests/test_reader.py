@@ -1,9 +1,10 @@
 import json
+import time
 import unittest
 from unittest import mock
 
 import helpers as h
-from knockpit import i18n, reader as rd
+from knockpit import archive, i18n, reader as rd, text as tx
 from knockpit.reader import MAX_LINE, ChatReader
 
 T = h.NOW
@@ -259,9 +260,64 @@ class QuestionTest(ReaderBase):
         q = self.read(h.request(), h.wrap_up("Özet", "Ne yapayım?", [{"action": "create_pr"}])).question()[1]
         self.assertEqual(q["parts"][0]["options"][0]["name"], "İncelemeye gönder")
 
+    def test_a_question_before_a_tool_asks_nobody_when_the_work_stops(self):
+        ask = lambda: (h.request(), h.text("Is the server running? Let me check.", ended=False), h.tool("Bash"))  # noqa: E731
+        stopped = h.request("[Request interrupted by user]")
+        del stopped["origin"]
+        for rows in ((), (h.text("You've hit your limit", isApiErrorMessage=True, error="rate_limit"),), (h.result(), stopped)):
+            self.assertIsNone(self.read(*ask(), *rows).question())
+        self.assertEqual(self.read(h.request(), h.text("Shall I go on?"), h.text("You've hit your limit", isApiErrorMessage=True, error="rate_limit")).question()[1]["text"], "Shall I go on?")
+
+    def test_a_file_written_again_and_longer(self):
+        r = self.read(h.request("First"), h.text("One."))
+        r.path.write_text("", encoding="utf-8")
+        self.add(r, h.request("Second"), h.text("Two."), h.text("Three."), h.text("Shall I go on?"))
+        self.assertEqual((r.first_request, r.broken, r.question()[1]["text"]), ("Second", None, "Shall I go on?"))
+
+    def test_no_request_stops_the_program(self):
+        for piece in ("<system-reminder>", "<system-reminder ", "</system-reminder", "<pasted_content ", "</cross-session-message", "<command-name>", "<command-args>", "<command-name> ", " ", "("):
+            text = "<command-name>" + piece * (400_000 // len(piece))
+            began = time.process_time()
+            for content in (text, text[14:]):
+                row = {"type": "user", "message": {"role": "user", "content": content}}
+                rd.line_kind(row)
+                archive._request_text(row)
+            rd.window_question([{"question": "Go?", "options": [{"label": text}]}])
+            self.assertLess(time.process_time() - began, 5, repr(piece))
+
+    def test_very_many_calls_in_one_row(self):
+        for name, given in (("TaskCreate", {"subject": "x"}), ("TaskUpdate", {"taskId": "1", "subject": "x"}), ("SendUserFile", {"files": ["a"]}), ("Bash", {"command": "x"}), ("Agent", {}),
+                            ("TodoWrite", {"todos": [{"content": "x", "status": "pending"}]}), ("mcp__x__update_plan", {"advance": True}), ("AskUserQuestion", {"questions": [{"question": "x"}]})):
+            calls = [{"type": "tool_use", "id": f"k{n}", "name": name, "input": given} for n in range(8000)]
+            if name == "SendUserFile":
+                calls = [dict(c, input={"files": [f"C:/x/{n}.txt"]}) for n, c in enumerate(calls)]
+            began = time.process_time()
+            r = self.read(h.request(), h.row("assistant", {"role": "assistant", "content": calls}))
+            self.add(r, h.row("user", {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"k{n}", "content": f"Task #{n}"} for n in range(8000)]}))
+            r.question(), r.steps(), r.open_action()
+            self.assertLess(time.process_time() - began, 8, name)
+
+    def test_plan_is_cut(self):
+        r = self.read(h.request(), *(h.tool("TaskCreate", {"subject": f"Step {n}"}, key=f"c{n}") for n in range(rd.PLAN_MAX + 5)))
+        self.assertEqual(len(r.steps()), rd.PLAN_MAX)
+
+    def test_long_reminder_before_a_request(self):
+        self.assertEqual(self.read(h.request("<system-reminder>" + "z" * 30_000 + "</system-reminder>Build it")).first_request, "Build it")
+
+    def test_reminders(self):
+        for text, rest in (("a<system-reminder>x</system-reminder>b<system-reminder k='1'>\n</system-reminder >c", "abc"), ("a<system-reminder>b", "a<system-reminder>b"),
+                           ("<system-reminder>x</system-reminder>a<system-reminder>", "a<system-reminder>"), ("a", "a")):
+            self.assertEqual(rd.without_reminders(text), rest)
+
+    def test_title_made_by_claude(self):
+        r = self.read(h.request(), {"type": "ai-title", "aiTitle": " Boat trip "})
+        self.assertEqual((r.title, r.own_title), (None, "Boat trip"))
+        self.add(r, {"type": "custom-title", "customTitle": "Mine"}, {"type": "ai-title", "aiTitle": "Later"}, {"type": "ai-title", "aiTitle": 5})
+        self.assertEqual((r.title, r.own_title), ("Mine", "Later"))
+
     def test_dismissed_question(self):
         r = self.read(h.request(), h.wrap_up("R", "Box?", [{"label": "A"}], T), h.text("A question in text?", T + 1))
-        mark = r.turn.questions[-1]["mark"]
+        mark = tx.mark("A question in text?")
         self.assertIsNone(r.question(mark))
         self.assertIsNotNone(r.question("other"))
         self.add(r, h.notice(T + 2), h.text("A new question?", T + 3))
@@ -279,7 +335,7 @@ class QuestionTest(ReaderBase):
             {"name": "Blue", "recommended": False, "description": "Calm"}, {"name": "Red", "recommended": True, "description": None}]}])
         self.add(r, h.result("w1", T + 7))
         self.assertIsNone(r.open_window())
-        self.assertEqual(r.turn.answered, {"w1": T + 7})
+        self.assertEqual(r.turn.answered, {"w1": (T + 7, {"Which **colour**?"})})
 
     def test_window_with_several_questions(self):
         q = self.read(h.request(), self.window({"question": "Colour?", "options": [{"label": "Blue"}]},

@@ -1,5 +1,6 @@
 """Asks whether a process is alive; never touches it."""
 import os
+import sys
 
 _GAP = 2 * 10_000_000  # 2 s in units of 100 ns
 
@@ -49,3 +50,17 @@ else:
         except OSError:
             return True
         return True
+
+
+def started(pid):
+    """Time a process started, or None where it is not cheap to find out. (Windows compares the start time in `alive`.)"""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            ticks = int(f.read().rsplit(b")", 1)[1].split()[19])  # field 22; the name before it may contain spaces
+        with open("/proc/stat", "rb") as f:
+            boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime"))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None

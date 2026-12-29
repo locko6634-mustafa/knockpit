@@ -23,6 +23,10 @@ question mark is.
 
 **"Done" is what the chat says.** Nobody checked the work, and the screen says so.
 
+**A question in the middle of the work** ("Is it running? Let me check.") only counts when the turn ended normally. After a usage limit, an interruption or a closed chat, the chat is shown as stuck instead.
+
+**A permission request** shows the command, file or address of the tool that is waiting, word for word. A tool that has none of these, such as one of an MCP server, is shown by its name. When several tools have no result yet, the file does not say which one the window is about, so all of them are shown, up to ten; `[… +N …]` counts the rest. From a text over 2,000 characters the middle is left out, and `[… N …]` says how much. The window in the chat itself is what counts.
+
 **Two sources for open chats.** The session files are not a documented format. When they are missing or change their shape, Knockpit asks the
 documented command `claude agents --json` instead. A newer answer wins over an older one.
 
@@ -57,9 +61,11 @@ on after you press send. In terminal mode you get the text and the `claude --res
 
 ## Security
 
-- The server listens on `127.0.0.1` only and needs a cookie. The cookie comes from a ticket in the address that `knockpit` opens; a ticket works once. The browser keeps the cookie for 30 days; deleting `~/.knockpit/key` and starting Knockpit again makes every cookie invalid at once. Browsers send cookies to every port of `127.0.0.1`, so do not open a local server of another user of this computer in the same browser.
+- The server listens on `127.0.0.1` only and needs a cookie. The cookie comes from a ticket in the address that `knockpit` opens; a ticket works once. The cookie is made anew at every start, so a page from before asks you to run `knockpit` again; the window that opens signs in the old page too. Browsers send cookies to every port of `127.0.0.1`, so while Knockpit runs do not open a local server of another user of this computer in the same browser.
 - One server per data folder: a second `knockpit` opens the one that is running. The hook checks that it talks to that server before it sends a question.
 - Requests with a foreign `Host` or `Origin` are refused; changes also need a JSON body from the page itself.
 - The hook and the server prove to each other that they know a key in `~/.knockpit/key` (readable only by you).
 - Files sent by a chat are opened by an id, only from ordinary folders on this computer. Web pages among them run in a sandbox without scripts.
+- For the search, `~/.knockpit/archive.db` keeps a copy of the texts of your chats, readable only by you. A chat that Claude Code deletes leaves it at the next reading. To delete the copy, stop Knockpit and delete the file; it is made again at the next start.
+- Notifications hand the name of the chat and its question to the system. On Linux `notify-send` takes them as arguments, which other users of the computer can see in the list of processes for a moment. Turn notifications off if that matters.
 - What this does not protect against: other programs that already run under your own account can read the key, just as they can read `~/.claude`.

@@ -1,10 +1,11 @@
 import os
 import subprocess
 import sys
+import time
 import unittest
 
 import helpers  # noqa: F401  (path setup)
-from knockpit.process import alive
+from knockpit.process import alive, started
 
 
 class AliveTest(unittest.TestCase):
@@ -37,6 +38,13 @@ class AliveTest(unittest.TestCase):
         k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
         self.assertTrue(k.GetProcessTimes(k.GetCurrentProcess(), *map(ctypes.byref, z)))
         self.assertTrue(alive(os.getpid(), str(z[0].dwHighDateTime << 32 | z[0].dwLowDateTime)))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux tells it cheaply")
+    def test_started(self):
+        p = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(p.communicate)
+        self.assertAlmostEqual(started(p.pid), time.time(), delta=5)
+        self.assertIsNone(started(2 ** 30))
 
 
 if __name__ == "__main__":

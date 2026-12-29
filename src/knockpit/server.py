@@ -17,6 +17,7 @@ from . import DEFAULT_PORT, VERSION, files, held as hd, i18n
 from .api import ApiError
 from .auth import target
 from .notify import Notifier
+from .reader import iso
 
 log = logging.getLogger("knockpit")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -29,6 +30,7 @@ QUEUE = 60        # every event is the whole snapshot; a client that reads nothi
 BODY_MAX = 256 * 1024
 CHUNK = 256 * 1024
 ARCHIVE_EVERY = 30
+PAUSE_MAX = 10  # seconds between two looks at the chats, at most
 COOKIE_AGE = 30 * 86400
 
 
@@ -48,11 +50,14 @@ class App:
         self.api, self.auth, self.agents = api, auth, agents
         self.notifier = Notifier(api.folder / "notified.json", send) if api and send else None
         self._clients, self._lock = set(), threading.Lock()
-        self.stopping = threading.Event()
+        self.stopping, self.ready = threading.Event(), threading.Event()  # ready: the chats were read for the first time
         self._last_error = None
 
     def snapshot(self):
-        s = self.api.store.snapshot()
+        if self.ready.is_set():
+            s = self.api.store.snapshot()
+        else:  # with a thousand chats the first look takes a while: the page opens meanwhile
+            s = {"time": iso(time.time()), "lang": i18n.lang(), "reading": {"state": "loading", "unreadable": 0, "reason": None}, "jobs": [], "projects": [], "upcoming": None}
         s["settings"] = self.api.settings.on_screen()
         s["notifyError"] = self.notifier.last_error if self.notifier else None
         return s
@@ -93,18 +98,22 @@ class App:
             self.agents.start(self.stopping)
 
     def _scan_loop(self):
-        while not self.stopping.wait(1.0):
+        pause = 0
+        while not self.stopping.wait(pause):
+            began = time.monotonic()
             self.safe_scan()
+            pause = min(PAUSE_MAX, max(1.0, 4 * (time.monotonic() - began)))  # with very many chats it looks less often instead of keeping the computer busy
 
     def safe_scan(self):
         """An error does not stop the server; the same kind is logged once, without content."""
         try:
             changed = self.api.settings.reload()
-            new = self.api.store.scan()
-            for chat, q in self.api.held.open().items():
-                if self.api.store.answered_window(chat, q["since"]):
-                    self.api.held.release(q["id"])
-            if new is not None or changed:
+            new, first = self.api.store.scan(), not self.ready.is_set()
+            self.ready.set()
+            for key, chat, since, questions in self.api.held.waiting():
+                if self.api.store.answered_window(chat, since, questions):
+                    self.api.held.release(key)
+            if new is not None or changed or first:
                 self.publish()
             self._last_error = None
         except Exception as e:
@@ -127,6 +136,8 @@ class App:
         """A thread of its own: showing a notification can take seconds."""
         before = None
         while not self.stopping.wait(1.0):
+            if not self.ready.is_set():
+                continue
             try:
                 self.notifier.look(self.api.store.snapshot(), self.api.settings.on_screen())
             except Exception as e:
@@ -152,6 +163,7 @@ class App:
 class Handler(BaseHTTPRequestHandler):
     server_version = "Knockpit/" + VERSION
     sys_version = ""
+    timeout = 60  # for a connection that sends or takes nothing
 
     def log_message(self, *args):
         pass
@@ -226,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path)
         if not self.app.api:
             return self._error(404, "not found")
+        if (self.headers.get("Sec-Fetch-Site") or "").lower() == "same-site":  # a page on another port of this computer
+            return self._error(403, "forbidden")
         if not self._known():
             return self._error(401, "unknown browser")
         if path == "/events":
@@ -303,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(f"event: snapshot\ndata: {json.dumps(self.app.snapshot(), ensure_ascii=False)}\n\n".encode("utf-8", "replace"))
@@ -347,7 +363,8 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise ApiError(400, i18n.t("error.request"))
         answer = self.app.api.post(path, body)
-        self.app.safe_scan()
+        if self.app.ready.is_set():  # the first look at the chats can take longer than the page waits
+            self.app.safe_scan()
         self.app.publish()
         self._json(answer)
 
@@ -363,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
                 reply = {"state": "here"}
             elif path == "/hook/ticket":
                 reply = {"url": self.app.link()}
+            elif path == "/hook/stop":
+                reply = {"state": "stopping", "pid": os.getpid()}
             elif path == "/hook/question":
                 key, chat, questions = body["id"], body["chat"], hd.check_questions(body["questions"])
                 if not all(isinstance(x, str) and 0 < len(x) <= 200 for x in (key, chat)):
@@ -374,6 +393,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "bad request")
         out = json.dumps(reply).encode("utf-8")
         self._reply(200, out, "application/json", {"X-Knockpit-Signature": self.app.auth.reply_signature(once, out)})
+        if path == "/hook/stop":
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
         if reply.get("state") == "answer":
             self.app.api.held.delivered(key)
 

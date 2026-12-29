@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import subprocess
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from unittest import mock
@@ -71,6 +72,12 @@ class NotifierTest(h.TempTest):
             first = self.t
             self.assertEqual(len(self.watch(make(first), s=12)), 1)
             self.assertEqual(len(self.watch(make(first + 12), s=12)), 1)
+
+    def test_another_language_does_not_repeat_it(self):
+        self.watch(question(kind="permission", text="Wants your permission", mark="a"), problem("s2", "Usage limit reached"))
+        self.assertEqual(len(self.sent), 2)
+        self.watch(question(kind="permission", text="İznini istiyor", mark="b"), problem("s2", "Kullanım sınırı doldu"))
+        self.assertEqual(len(self.sent), 2)
 
     def test_problem_with_detail(self):
         self.assertEqual(self.watch(problem(detail="Opens again: 3pm"))[0][1], "It stopped halfway. Opens again: 3pm")
@@ -249,23 +256,29 @@ class OtherSystemsTest(unittest.TestCase):
     def test_linux(self):
         with mock.patch.object(n.sys, "platform", "linux"), mock.patch.object(n.shutil, "which", return_value="/usr/bin/notify-send"):
             c = n._command("--hint=x", "<b>a</b> & \x00b")
-        self.assertEqual(c, ["/usr/bin/notify-send", "--app-name=Knockpit", "--", "--hint=x", "&lt;b&gt;a&lt;/b&gt; &amp;  b"])
+        self.assertEqual(c, (["/usr/bin/notify-send", "--app-name=Knockpit", "--", "--hint=x", "&lt;b&gt;a&lt;/b&gt; &amp;  b"], None))
 
     def test_linux_without_the_program(self):
         with mock.patch.object(n.sys, "platform", "linux"), mock.patch.object(n.shutil, "which", return_value=None):
             with self.assertRaisesRegex(n.NotifyError, "libnotify"):
                 n._command("a", "b")
 
-    def test_macos_text_is_an_argument(self):
-        bad = '" & (do shell script "id") & "'
+    def test_macos_text_is_not_an_argument(self):
+        bad = '" & (do shell script "id") & "\\'
         with mock.patch.object(n.sys, "platform", "darwin"):
-            c = n._command(bad, bad)
-        self.assertEqual((c[0], c[-2:]), ("osascript", [bad, bad]))
-        self.assertFalse(any("id" in part for part in c[1:-2]))
+            command, given = n._command(bad, "two\nlines")
+        self.assertEqual(command, ["osascript", "-"])  # arguments can be seen by everybody on the computer
+        self.assertEqual(given.decode(), 'display notification "two lines" with title "\\" & (do shell script \\"id\\") & \\"\\\\"\n')
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_macos_reads_the_text_back(self):
+        for text in ('" & (do shell script "id") & "\\', "ığüşöç 🎨 'x' $HOME `id`", "a\\\\n"):
+            r = subprocess.run(["osascript", "-"], input=f"return {n._apple(text)}\n".encode(), capture_output=True, timeout=30)
+            self.assertEqual((r.returncode, r.stdout.decode().rstrip("\n")), (0, text), r.stderr)
 
     @unittest.skipIf(os.name == "nt", "POSIX only")
     def test_send(self):
-        with mock.patch.object(n, "_command", return_value=["x"]), mock.patch.object(n.subprocess, "run") as run:
+        with mock.patch.object(n, "_command", return_value=(["x"], None)), mock.patch.object(n.subprocess, "run") as run:
             n.send("a", "b", ADDRESS, "s1")
             self.assertTrue(run.call_args.kwargs["check"])
             for e in (subprocess.CalledProcessError(1, "x"), subprocess.TimeoutExpired("x", 10), FileNotFoundError(2, "missing")):

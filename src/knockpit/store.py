@@ -10,7 +10,8 @@ from pathlib import Path
 
 from . import files, text as tx
 from .i18n import t as tr, lang
-from .process import alive as process_alive
+from .agents import STATUSES
+from .process import alive as process_alive, started as process_started
 from .reader import FILE_AGE, SCHEDULED, ChatReader, iso, light_read, load_json, main_folder, window_question
 
 log = logging.getLogger("knockpit")
@@ -25,6 +26,8 @@ WARM = 10 * 60
 SESSION_GRACE = 10              # a half written session file keeps its previous state this long
 WRITE_GRACE = 10                # a last line without an end counts as cut after this long
 MAX_HELPERS = 8
+REUSED = 60                     # tolerance between the clock of the process list and the session files
+CALM = 30                       # a chat that is closed and was not written to is looked at again this often: files it sent, its age
 
 URGENCY = {"waiting": 0, "problem": 1, "maybe": 2, "working": 3, "unclear": 4, "done": 5}  # maybe: a question guessed from text
 ERRORS = {"server_error": "server", "overloaded_error": "overloaded", "overloaded": "overloaded", "authentication_failed": "login",
@@ -47,6 +50,15 @@ def _folder_words(folder):
 
 def _norm(folder):
     return os.path.normcase(folder.rstrip("\\/"))
+
+
+def shown_folder(folder):
+    """`~/code/photo-map`: helps to find the chat; the name of the account stays out of screenshots."""
+    if not isinstance(folder, str) or not folder:
+        return None
+    home = os.path.expanduser("~").rstrip("\\/")
+    inside = os.path.normcase(folder).startswith(os.path.normcase(home + os.sep)) or _norm(folder) == _norm(home)
+    return tx.shorten("~" + folder[len(home):].replace("\\", "/") if inside else folder, 200)
 
 
 def _given_name(folder, names):
@@ -95,15 +107,17 @@ class _Record:
         self.lost = False      # a message after the last request could not be read
         self.expected = None   # end of the turn while the chat looks working only because of a helper
         self.switched = None   # when that state was seen turning into "done"
+        self.calm = None       # (what it depends on, until when, folder, job): see Store._build
 
 
 class Store:
     """`agents`: latest answer of `claude agents --json`; `held`: questions a hook is waiting on, by chat id."""
 
-    def __init__(self, projects, settings=None, now=time.time, alive=process_alive, agents=lambda: None, held=dict, own_dismissed=None):
+    def __init__(self, projects, settings=None, now=time.time, alive=process_alive, started=process_started, agents=lambda: None, held=dict, own_dismissed=None):
         self.projects = Path(projects)
         self.root = self.projects.parent
         self._settings = settings
+        self._started = started
         self._now, self._alive, self._agents, self._held = now, alive, agents, held
         self._own_dismissed = own_dismissed
         self._lock = threading.RLock()
@@ -117,7 +131,7 @@ class Store:
         self._sessions_ok = False
         self._side = {}          # side file -> (signature, data)
         self._unreadable = set()
-        self._root_error = False
+        self._root_error = None # none: not readable, missing: no Claude Code here
         self._full_at = None
         self._known_open = set()
         self._snapshot = None
@@ -159,11 +173,11 @@ class Store:
             paths = [files.full_path(*r.file_paths.get(a, (None, None))) for a in r.files]
         return next((p for p in paths if p and files.file_id(p) == file), None)
 
-    def answered_window(self, chat_id, since):
-        """Did a question window of this chat get its answer after `since`?"""
+    def answered_window(self, chat_id, since, questions):
+        """Did this very question window get its answer after `since`? A chat can have several of them open."""
         with self._lock:
             r = next((r for r in self._records.values() if r.reader.chat_id == chat_id), None)
-            return bool(r and any(z and z >= since for z in r.reader.turn.answered.values()))
+            return bool(r and any(z and z >= since and set(questions) == texts for z, texts in r.reader.turn.answered.values()))
 
     def snapshot(self):
         with self._lock:
@@ -194,6 +208,11 @@ class Store:
             log.warning("unreadable record: %s (%s)", name, kind)
 
     # ---- open chats ----
+    def _reused(self, pid, wrote):
+        """Did this process start after the session was last heard of? Then the number belongs to another program now."""
+        began = self._started(pid) if wrote else None
+        return began is not None and began > wrote + REUSED
+
     def _read_sessions(self):
         seen = set()
         try:
@@ -234,12 +253,12 @@ class Store:
                 continue
             pid = o.get("pid")
             has_pid = isinstance(pid, int) and not isinstance(pid, bool)
-            if has_pid and not self._alive(pid, o.get("procStart")):
+            if has_pid and (not self._alive(pid, o.get("procStart")) or self._reused(pid, _number(o.get("updatedAt")) / 1000)):
                 continue
             told = asked.get(o["sessionId"])
             if told and asked_at * 1000 > _number(o.get("updatedAt")):  # the documented command knows better than an older file
                 o = dict(o, status=told["status"], waitingFor=told["waitingFor"], name=o.get("name") or told["name"])
-            elif not has_pid or not isinstance(o.get("status"), str) or first is not None and self._now() - first > SESSION_GRACE:
+            elif not has_pid or o.get("status") not in STATUSES or first is not None and self._now() - first > SESSION_GRACE:
                 self._unknown_sessions += 1  # maybe open, but what it does is unknown
                 o = dict(o, status=None)
             old = found.get(o["sessionId"])
@@ -259,9 +278,11 @@ class Store:
         found = {}
         try:
             folders = [e.path for e in os.scandir(self.projects) if e.is_dir()]
-            self._root_error = False
+            self._root_error = None
+        except FileNotFoundError:  # nothing was ever written: fine if Claude Code is there
+            folders, self._root_error = [], None if self.root.is_dir() else "missing"
         except OSError:
-            self._root_error = True
+            self._root_error = "none"
             return
         for folder in folders:
             try:
@@ -401,6 +422,10 @@ class Store:
             last_work[pid] = max(last or 0, last_work.get(pid, 0))
             return pid
 
+        def keep(r, folder, j):
+            if j["id"] not in info or r.mtime >= info[j["id"]][0].mtime:  # a chat that moved to another folder: the record written last
+                info[j["id"]] = (r, folder, j)
+
         copies = self._copies()
         for path, r in self._records.items():
             c = r.reader
@@ -410,6 +435,14 @@ class Store:
                 self._log_once(c.chat_id, c.error or c.broken or ("half" if r.lost else "unknown format"))
             if not c.is_job or path in copies or c.is_trial() and c.chat_id not in self._open:
                 continue
+            depends = r.sign, dismissed.get(c.chat_id), lang(), r.lost, self._sessions_ok, self._broken_sessions
+            calm = c.chat_id not in self._open and c.chat_id not in held and now - r.mtime > HELPER_FRESH and not r.helpers
+            if calm and r.calm and r.calm[0] == depends and 0 <= r.calm[1] - now <= CALM:
+                folder, j = r.calm[2:]
+                pid = note_project(folder, c.last)
+                if j:
+                    keep(r, folder, dict(j, project=pid))
+                continue
             try:
                 folder = c.project_folder() or self._session_folder(c) or main_folder(c.first_cwd or "") or c.slug.rstrip("-").rsplit("-", 1)[-1] or c.slug
                 pid = note_project(folder, c.last)
@@ -418,8 +451,9 @@ class Store:
                 unreadable.add(path)
                 self._log_once(c.chat_id, type(e).__name__)
                 continue
+            r.calm = (depends, now + CALM, folder, j) if calm else None
             if j:
-                info[j["id"]] = (r, folder, j)
+                keep(r, folder, dict(j))
         for path, (_, facts) in self._light.items():
             if facts is None:
                 unreadable.add(path)
@@ -469,7 +503,7 @@ class Store:
 
     def _reading(self, count):
         if self._root_error:
-            return {"state": "none", "unreadable": count, "reason": tr("reading.none")}
+            return {"state": "none", "unreadable": count, "reason": tr(f"reading.{self._root_error}", folder=shown_folder(str(self.root)))}
         reasons = [tr("reading.records", n=count)] if count else []
         broken = self._broken_sessions + self._unknown_sessions
         if not self._sessions_ok:
@@ -496,14 +530,16 @@ class Store:
             again = t.asked.count(question["text"]) if question["window"] else 0
             question["mark"] = tx.mark(f"{question['text']} {iso(t.start) if t.start else ''}{f' {again}' if again else ''}")
             question.setdefault("raw", None)
+            question.setdefault("detail", None)
             question["held"] = held["id"] if held and question["window"] else None
-        raw = c.title or (session or {}).get("name")
+        raw = c.title or (session or {}).get("name") or c.own_title
         title = " ".join(raw.split()) if isinstance(raw, str) else ""
         first = tr("job.scheduled") if c.first_request == SCHEDULED else c.first_request
         sent = c.files if (c.files_time or 0) >= now - FILE_AGE else []
         return {
             "id": c.chat_id, "project": pid, "name": tx.shorten(tx.job_name(title or first), tx.STEP_MAX) or tr("job.untitled"),
             "status": status, "since": iso(since if since is not None else last), "start": iso(c.start), "open": session is not None,
+            "place": shown_folder(c.folder or c.first_cwd or (session or {}).get("cwd")), "app": c.app,
             "question": question, "problem": problem, "current": c.current() if status == "working" else None,
             "steps": c.steps(), "helpers": self._helper_list(r, t, session, now), "result": None if status == "working" else c.result(),
             "files": list({f["id"] or a: f for a, f in ((a, self._sent(c, a)) for a in sent)}.values()), "filesNote": tx.shorten(tx.clean(c.files_note), tx.LONG_MAX) or None if sent else None}
@@ -526,16 +562,16 @@ class Store:
             return "waiting", window[0], window[1], None
         if state == "busy" or any(age < HELPER_FRESH for age in running):
             return "working", c.work_start, None, None
-        if isinstance(state, str) and state != "idle":
-            what, action = session.get("waitingFor"), c.open_action()
+        if state == "waiting":
+            what, (action, exact) = session.get("waitingFor"), c.open_action()
             if what == "input needed":
-                text = tr("waiting.input")
+                text, exact = tr("waiting.input"), None
             elif what in ("dialog open", "worker request"):
-                text = tr("waiting.dialog")
+                text, exact = tr("waiting.dialog"), None
             else:
                 text = tr("waiting.action", action=action) if action else tr("waiting.permission")
             return "waiting", _number(session.get("statusUpdatedAt")) / 1000 or None, {
-                "text": text, "certain": True, "kind": "permission", "window": True, "parts": [],
+                "text": text, "certain": True, "kind": "permission", "window": True, "parts": [], "detail": exact,
                 "reason": tx.shorten(tx.clean(t.last_text), tx.LONG_MAX) or None}, None
         if r.lost:
             return "unclear", r.mtime, None, None

@@ -57,7 +57,8 @@ class LinksTest(h.TempTest):
                 self.assertEqual(e.exception.args, ("The system could not open the link.",), platform)
 
     def test_reveal(self):
-        for platform, wanted in (("win32", 'explorer.exe /select,"/a b/c.txt"'), ("darwin", ["open", "-R", "/a b/c.txt"]), ("linux", ["xdg-open", "/a b"])):
+        root = os.environ.get("SystemRoot") or "C:/Windows"  # never just "explorer.exe": Windows would look in the current folder first
+        for platform, wanted in (("win32", f'"{os.path.join(root, "explorer.exe")}" /select,"/a b/c.txt"'), ("darwin", ["open", "-R", "/a b/c.txt"]), ("linux", ["xdg-open", "/a b"])):
             with mock.patch.object(links.sys, "platform", platform), mock.patch.object(links.subprocess, "Popen") as p:
                 links.reveal("/a b/c.txt")
                 self.assertEqual(p.call_args.args[0], wanted)

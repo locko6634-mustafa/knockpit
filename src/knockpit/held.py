@@ -22,6 +22,11 @@ class Held:
             return {q["chat"]: {"id": k, "since": q["since"], "questions": q["questions"]}
                     for k, q in self._items.items() if q["answers"] is None and not q["released"]}
 
+    def waiting(self):
+        """All of them: [(id, chat id, since, texts of its questions)]. The screen shows one of a chat at a time."""
+        with self._cond:
+            return [(k, q["chat"], q["since"], [x["question"] for x in q["questions"]]) for k, q in self._items.items() if q["answers"] is None and not q["released"]]
+
     def _drop_old(self):
         now = self._clock()
         for k in [k for k, q in self._items.items() if not q["waiting"] and now - q["seen"] > GONE]:

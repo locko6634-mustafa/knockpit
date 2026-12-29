@@ -2,8 +2,8 @@
 
 The key lives in the data folder, readable only by the user. A page gets in with a one-time ticket from the `knockpit` command and keeps a cookie;
 the hook signs its requests with the key and checks the signature of every reply. Another user of the same computer has neither.
-Browsers send the cookies of 127.0.0.1 to every port, so a program of another user that is opened in the same browser could see the cookie. It lasts
-30 days; deleting the file `key` in the data folder makes all of them invalid.
+Browsers send the cookies of 127.0.0.1 to every port. When Knockpit ends, a program of another user could take its port and be asked by a page that is
+still open. So the cookie is made anew at every start: one seen that way opens nothing.
 """
 import hashlib
 import hmac
@@ -52,7 +52,7 @@ def nonce(now=time.time):
 class Auth:
     def __init__(self, key, now=time.time):
         self._key, self._now = key, now
-        self.cookie = sign(key, "cookie")
+        self.cookie = secrets.token_urlsafe(32)
         self._tickets, self._seen = {}, {}
         self._lock = threading.Lock()
 

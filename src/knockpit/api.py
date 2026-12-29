@@ -1,18 +1,20 @@
-"""What the endpoints do, apart from HTTP. No answer ever contains the path of a file or folder."""
+"""What the endpoints do, apart from HTTP. Of paths, answers contain only the folder a chat runs in and what it asks permission for."""
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 
 from . import VERSION, files, hook, links, text as tx
 from .i18n import t as tr
-from .paths import private_folder, write_private
+from .paths import claude_folder, private_folder, write_private
 from .reader import iso
-from .store import file_kind
+from .store import file_kind, shown_folder
 
 log = logging.getLogger("knockpit")
 DISMISSED_MAX = 500
+HISTORY_DAYS = 14
 
 
 class ApiError(Exception):
@@ -167,9 +169,10 @@ class Api:
             state, error = hook.installed(), None
         except hook.HookError as e:
             state, error = False, tr(str(e))
-        home = str(Path.home())
-        shown = "~" + str(path)[len(home):] if str(path).startswith(home + os.sep) else path.name
-        return {"version": VERSION, "hook": {"on": state, "file": shown, "error": error}, "settings": self.settings.on_screen()}
+        shown = shown_folder(str(path))
+        claude = claude_folder()
+        return {"version": VERSION, "hook": {"on": state, "file": shown if shown.startswith("~") else path.name, "error": error},
+                "claude": {"found": claude.is_dir(), "folder": shown_folder(str(claude))}, "settings": self.settings.on_screen()}
 
     def file(self, chat_id, file):
         """Path of a file, only if that chat sent it."""
@@ -201,8 +204,9 @@ class Api:
                             for c in self.archive.search(query[:200])], "index": self.archive.status()}
 
     def history(self, before=None):
+        days = self.archive.days(before, HISTORY_DAYS + 1)  # one more than is shown, to know whether there is an older one
         return {"days": [{"day": d["day"], "chats": [{**self._brief(c), "first": iso(c["first"]), "last": iso(c["last"]), "messages": c["messages"]}
-                                                      for c in d["chats"]]} for d in self.archive.days(before)], "index": self.archive.status()}
+                                                      for c in d["chats"]]} for d in days[:HISTORY_DAYS]], "end": len(days) <= HISTORY_DAYS, "index": self.archive.status()}
 
     def chat(self, chat_id):
         c = self.archive.chat(chat_id)
@@ -219,4 +223,4 @@ class Api:
 
     def usage(self):
         """Claude Code keeps no documented record of the remaining quota; only the limits that were hit are known."""
-        return {"limits": [{"time": iso(x["time"]), "resets": x["resets"]} for x in self.archive.limits()][:10]}
+        return {"limits": [{"time": iso(x["time"]), "resets": re.sub(r"^resets?\s+(?:at\s+)?", "", x["resets"] or "", flags=re.I) or None} for x in self.archive.limits()][:10]}

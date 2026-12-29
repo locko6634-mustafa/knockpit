@@ -14,10 +14,13 @@ export function keepPlaces(places, ids, size) {
   return places;
 }
 
-/** `picked`: the job the person brought to the front. */
-export function arrange(jobs, picked, now) {
+/** What `passed` remembers: a chat with a new question is not a chat that was passed over. */
+export const askingKey = j => `${j.id} ${j.question?.mark}`;
+
+/** `picked`: the job the person brought to the front. `passed`: the ones the person went past, longest ago first; they stand behind the others. */
+export function arrange(jobs, picked, now, passed = []) {
   const of = status => jobs.filter(j => j.status === status), age = j => now - Date.parse(j.since);
-  let asking = jobs.filter(j => j.status === 'waiting' || j.status === 'problem');
+  let asking = jobs.filter(j => j.status === 'waiting' || j.status === 'problem').sort((x, y) => passed.indexOf(askingKey(x)) - passed.indexOf(askingKey(y)));
   const first = asking.find(j => j.id === picked);
   if (first) asking = [first, ...asking.filter(j => j !== first)];
   const working = of('working').sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0));

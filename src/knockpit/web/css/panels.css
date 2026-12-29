@@ -67,3 +67,20 @@ td{border:1px solid var(--dust);padding:4px 9px;vertical-align:top}
 tr:first-child td{font-weight:800;background:#f8e8c6}
 @media (max-width:560px){dialog{width:100vw;max-width:none;max-height:92dvh;margin:auto 0 0;box-shadow:0 -2px var(--ink),0 -6px var(--steel)}.body{padding:14px 15px 24px}.body .small,.body .main,.body input,.body select,.options button{min-height:44px}}
 .jobs button:not([class]){box-shadow:0 0 0 2px var(--dust);padding-left:13px}
+kbd{display:inline-block;min-width:26px;padding:1px 7px 3px;background:var(--sand);box-shadow:inset 0 -3px var(--dust),0 0 0 2px var(--rose);font:700 14px/19px Figtree,system-ui,sans-serif;text-align:center}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:9px 14px;align-items:baseline}
+.welcome,.toggle{overflow-wrap:anywhere}
+.welcome .body{padding:4px 0 14px}
+.where{font-size:14.5px;overflow-wrap:anywhere}
+.asks{width:100%;padding:8px 11px;background:#fffaf0;box-shadow:0 0 0 2px var(--dust);font:13.5px/19px ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto}
+/* Windows contrast themes drop shadows and backgrounds: borders and system colours take over */
+@media (forced-colors:active){
+  button,input,select,textarea,dialog,.card,#board,.options div{border:2px solid ButtonBorder}
+  .link,#bar button,#board button,#line h2 button,#shelf h2 button,.toggle{border-color:transparent}
+  .options button.chosen,.toggle[aria-checked=true] i{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  .options button.chosen *{color:HighlightText}
+  .toggle i{border:2px solid ButtonText;background:Canvas}
+  .toggle i::after{forced-color-adjust:none;top:1px;background:ButtonText;box-shadow:none}
+  .toggle[aria-checked=true] i::after{background:HighlightText}
+  .steps li::before{border:2px solid CanvasText}.steps .done::before{border:0}
+}

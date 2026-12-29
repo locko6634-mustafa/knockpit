@@ -1,5 +1,5 @@
 // Shows a file that a chat sent. Pages run in a sandbox without scripts.
-import { h, $ } from './dom.js';
+import { h, $, patch } from './dom.js';
 import { t } from './i18n.js';
 import { get, file } from './net.js';
 
@@ -20,7 +20,7 @@ async function content(job, id, name, kind) {
 }
 export async function view({ job, file: id, name, kind }) {
   const mine = ++turn;
-  const show = inside => { if (mine === turn) box.innerHTML = String(h`<div class="top"><h2 id="viewer-title">${name}</h2><button type="button" class="small" data-do="reveal" data-job="${job}" data-file="${id}">${t('ui.reveal')}</button><button type="button" class="close" data-do="close" aria-label="${t('ui.close')}">×</button></div><div class="body ${kind}">${inside}</div>`); };
+  const show = inside => { if (mine === turn) patch(box, h`<div class="top"><h2 id="viewer-title">${name}</h2><button type="button" class="small" data-do="reveal" data-job="${job}" data-file="${id}">${t('ui.reveal')}</button><button type="button" class="close" data-do="close" aria-label="${t('ui.close')}">×</button></div><div class="body ${kind}">${inside}</div>`); };
   show(h`<p>${t('ui.loading')}</p>`);
   if (!box.open) box.showModal();
   try {
@@ -28,4 +28,4 @@ export async function view({ job, file: id, name, kind }) {
     box.querySelector('video,audio,img')?.addEventListener('error', () => show(h`<p>${t('ui.view.failed')}</p>`));
   } catch (e) { show(h`<p class="failed">${e.message || t('error.offline')}</p>`); }
 }
-box.addEventListener('close', () => { turn++; box.innerHTML = ''; }); // stops playing sound
+box.addEventListener('close', () => { turn++; patch(box, ''); }); // stops playing sound

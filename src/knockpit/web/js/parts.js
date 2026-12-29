@@ -6,7 +6,7 @@ import { t, ago, when } from './i18n.js';
 const drafts = new Map();
 const keyOf = job => `${job.id} ${job.question?.mark}`;
 export function draft(key) {
-  if (!drafts.has(key)) drafts.set(key, { picks: [], result: null, error: '', busy: false });
+  if (!drafts.has(key)) drafts.set(key, { picks: [], text: '', result: null, error: '', busy: false });
   return drafts.get(key);
 }
 export const answerDraft = job => draft(keyOf(job));
@@ -51,7 +51,7 @@ function part(job, p, i, d) {
   const q = job.question, mine = d.picks[i] || { options: [], text: '' }, click = oneClick(q), many = q.parts.length > 1, can = answerable(q);
   const inside = o => h`<b>${o.name}</b>${o.recommended && h`<em>${t('ui.recommended')}</em>`}${o.description && h`<span>${o.description}</span>`}`;
   const id = `o-${job.id}-${i}`;
-  return h`${many && h`<h3>${p.text}</h3>`}
+  return h`${many && h`<h3>${p.text}</h3>`}${p.multi && can && p.options.length > 0 && h`<p class="many">${t('ui.many')}</p>`}
     ${p.options.length > 0 && h`<ul class="options ${p.options.length > 4 ? 'dense' : ''}">${p.options.map((o, n) => h`<li>${can
       ? h`<button type="button" data-k="${id}-${n}" class="${o.recommended ? 'best' : ''} ${mine.options.includes(n) ? 'chosen' : ''}" data-do="pick" data-job="${job.id}" data-mark="${q.mark}" data-part="${i}" data-option="${n}" ${click ? '' : h`aria-pressed="${String(mine.options.includes(n))}"`} ${d.busy ? h`disabled` : ''}>${inside(o)}</button>`
       : h`<div class="${o.recommended ? 'best' : ''}">${inside(o)}</div>`}</li>`)}</ul>`}
@@ -63,14 +63,20 @@ export function ask(job, hook) {
   const q = job.question, d = answerDraft(job);
   if (d.result) return outcome(d);
   return h`${q.reason && h`<div class="reason">${lines(q.reason)}</div>`}
+    ${q.detail && h`<pre class="asks" tabindex="0" aria-label="${t('ui.asks')}">${q.detail}</pre>`}
     <form class="answer" data-form="answer" data-job="${job.id}" data-mark="${q.mark}" data-k="f-${job.id}-${q.mark}">
       ${q.parts.map((p, i) => part(job, p, i, d))}
       ${answerable(q) && !oneClick(q) && h`<div class="last">${single(q) && own(q.parts[0], `o-${job.id}-0`, 0, false, d.picks[0]?.text || '')}<button type="submit" class="main" ${picks(job) && !d.busy ? '' : h`disabled`}>${t(single(q) ? 'ui.send' : 'ui.sendanswer')}</button></div>`}
     </form>${outcome(d)}
-    ${!answerable(q) && h`<p class="hint">${t('ui.inchat')} ${q.kind === 'question' && hook && !hook.on && h`<button type="button" class="link" data-do="settings">${t('ui.turnon')}</button>`}</p>`}
+    ${!answerable(q) && h`${place(job)}<p class="hint">${t('ui.inchat')} ${q.kind === 'question' && hook && !hook.on && h`<button type="button" class="link" data-do="settings">${t('ui.turnon')}</button>`}</p>`}
     ${q.certain === false && h`<p class="hint">${t('ui.maybe')} <button type="button" class="link" data-do="dismiss" data-job="${job.id}">${t('ui.notquestion')}</button></p>`}`;
 }
+/** The headline over a question; several questions in one window are listed below it. */
+export const headline = job => job.question?.parts.length > 1 ? t('ui.questions', { n: job.question.parts.length }) : asked(job);
 export const asked = job => job.status === 'problem' ? job.problem?.text || t('problem.unknown') : job.question?.text || t('waiting.input');
+
+/** Where to find the chat itself. */
+export const place = job => job.place && h`<p class="where">${t(job.app ? `ui.where.${job.app}` : 'ui.where')} <b>${job.place}</b></p>`;
 
 /** One line about what a chat is doing. */
 export function doing(job) {

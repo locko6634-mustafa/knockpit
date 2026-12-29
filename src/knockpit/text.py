@@ -9,11 +9,13 @@ QUESTION_MAX, OPTION_MAX, LONG_MAX, STEP_MAX = 400, 120, 600, 140
 WINDOW_MAX = 1000  # a question window is shown as it was written, so it is hardly ever cut
 
 _CODE_BLOCK = re.compile(r"```.*?(?:```|$)", re.S)
-_LINK = re.compile(r"!?\[([^\]\n]*)\]\([^)\n]*\)")
+# Every repetition is limited or cannot start inside itself: a message of nothing but "[" must not stop the program for a minute
+PLAIN_MAX, SEARCH_MAX = 20_000, 16_000
+_LINK = re.compile(r"!?\[([^\[\]\n]{0,500})\]\([^)\n]{0,2000}\)")
 _URL = re.compile(r"(?:https?|file)://[^\s<>()\[\]\"'`*]+", re.I)
 _WIN_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[^\s\"'<>|*?`()\[\],;]*)")
-_PATH = re.compile(r"(?<![\w./\\~:-])(?:~|\.{1,2})?[\\/]?(?:[\w.@+-]+[\\/])+[\w.@+-]*")
-_HTML = re.compile(r"</?(?:b|i|u|br|p|div|span|code|pre|details|summary|kbd|sub|sup|a|ul|ol|li|strong|em|h[1-6]|table|tr|td|th)\b[^>\n]*>", re.I)
+_PATH = re.compile(r"(?<![\w./\\~:+@-])(?:~|\.{1,2})?[\\/]?(?:[\w.@+-]+[\\/])+[\w.@+-]*")
+_HTML = re.compile(r"</?(?:b|i|u|br|p|div|span|code|pre|details|summary|kbd|sub|sup|a|ul|ol|li|strong|em|h[1-6]|table|tr|td|th)\b[^<>\n]{0,1000}>", re.I)
 _HEX = r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b"
 # A commit code (or a run of them) with the word "commit", the suffix and the conjunction that belong to it
 _SHA = re.compile(r"(?P<before>(?:,|\b(?:ve|and)\b)\s*)?(?:\b(?:as|at|by|from|in|of|on|with)\s+)?(?:\b(?:commit|sha)\b\s*:?\s*)?" + _HEX +
@@ -64,6 +66,8 @@ def plain(text):
     """Drops Markdown/HTML formatting and folders of paths; one line. Words stay as they are."""
     if not isinstance(text, str):
         return ""
+    if len(text) > PLAIN_MAX:
+        text = f"{text[:PLAIN_MAX // 2]}\n{text[-PLAIN_MAX // 2:]}"
     m = _CODE_BLOCK.sub("\n", text)
     m = _LINK.sub(lambda e: e.group(1), m)
     m = _HTML.sub(" ", m)
@@ -73,7 +77,7 @@ def plain(text):
     m = m.replace("`", "")
     m = re.sub(r"\*\*(.+?)\*\*", r"\1", m, flags=re.S)
     m = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"\1", m)
-    m = re.sub(r"(?<!\w)__(?=\S)([^\n]+?)(?<=\S)__(?!\w|\.\w)", r"\1", m)
+    m = re.sub(r"(?<!\w)__(?=\S)([^\n]{1,300}?)(?<=\S)__(?!\w|\.\w)", r"\1", m)
     m = re.sub(r"~~(.+?)~~", r"\1", m)
     out = ""
     for line in m.splitlines():
@@ -101,7 +105,7 @@ def as_written(text, limit):
 def _tidy(m):
     m = re.sub(r"\(\s*[,;·]*\s*\)|\[\s*\]", "", m)
     m = re.sub(r"\s+([,.;:!?)])", r"\1", m)
-    m = re.sub(r"[,;](?:\s*[,;])*(?=[;.:!?)])|,(?=\s*,)", "", m)
+    m = re.sub(r"[,;](?:\s*[,;]){0,20}(?=[;.:!?)])|,(?=\s*,)", "", m)
     m = re.sub(r"\(\s*[,;]?\s*", "(", m)
     return re.sub(r"\s+", " ", m).strip(" ,;·")
 
@@ -165,7 +169,7 @@ def question_text(text):
 # ---- finding a question in a message ----
 # A sentence that reports a decision already made ("closed by your decision", TR "senin kararınla kapalı") is not waiting for one.
 _DECIDED = (r"(?!(?:ınla|ınca|ın ile|ına göre|ın gereği|ın üzerine|ın doğrultusunda)\b"
-            r"(?![^.!?\n]*(?:bekl|[ae]ca[kğ]|[ae]ce[kğ]|[ae]bilir|[aeıiuü]r[ıiuü][mz]\b)))")
+            r"(?![^.!?\n]{0,300}(?:bekl|[ae]ca[kğ]|[ae]ce[kğ]|[ae]bilir|[aeıiuü]r[ıiuü][mz]\b)))")
 _WAITING = re.compile(
     r"senden bekle|senin karar" + _DECIDED + r"|onayını bekl|\"başla\" de"
     r"|\b(?:a?waiting|holding|blocked) (?:for|on) (?:you\b|your (?:answer|reply|response|input|decision|approval|confirmation|go-ahead|ok|call|choice|feedback)\b)"
@@ -175,13 +179,28 @@ _WAITING = re.compile(
     r"|\bplease (?:confirm|choose|pick|decide|approve|let me know|tell me|advise)\b"
     r"|\b(?:let me know|tell me) (?:which|what|whether|how|where|when|who|if)\b"
     r"|\bsay (?:the word|\"?(?:go|yes)\"?)\b", re.I)
-# Polite closing lines that ask for nothing
+# Polite closing lines that ask for nothing: "let me know ... if ... any questions" within one sentence, and fixed phrases.
+# The three parts are searched one after the other. As one pattern, a text full of "ask if" stops the program for seconds.
+_POLITE_PARTS = [re.compile(p, re.I) for p in (
+    r"\b(?:let me know|tell me|feel free|reach out|ask)\b", r"\b(?:if|should|when)\b",
+    r"\b(?:any(?:thing|\s+(?:other\s+|further\s+|more\s+)?(?:questions?|issues?|problems?|changes?|"
+    r"adjustments?|tweaks?|concerns?|feedback))|something|further (?:help|changes?|questions?)|more (?:help|details?|information)|(?<!the )(?<!these )(?<!those )(?<!this )(?<!your )(?:questions|issues|changes|adjustments|help))\b")]
 _POLITE = re.compile(
-    r"\b(?:let me know|tell me|feel free|reach out|ask)\b[^.!?\n]*\b(?:if|should|when)\b[^.!?\n]*\b(?:any(?:thing|\s+(?:other\s+|further\s+|more\s+)?(?:questions?|issues?|problems?|changes?|"
-    r"adjustments?|tweaks?|concerns?|feedback))|something|further (?:help|changes?|questions?)|more (?:help|details?|information)|(?<!the )(?<!these )(?<!those )(?<!this )(?<!your )(?:questions|issues|changes|adjustments|help))\b"
-    r"|\b(?:let me know|tell me) how (?:it|that|this) (?:goes|works)\b"
+    r"\b(?:let me know|tell me) how (?:it|that|this) (?:goes|works)\b"
     r"|\b(?:is there )?anything else\b|\bwhat(?:'s| is) next\s*\?|\bhow can i help\b|\bwhat (?:can|should) (?:i|we) (?:help|do|work on)(?: (?:you|with|for|next|now|today|first))*\s*\?"
     r"|\bbaşka bir (?:isteğin|sorun|şey)\b", re.I)
+
+
+def _polite(sentence):
+    for part in re.split(r"[.!?\n]", sentence):
+        at = 0
+        for pattern in _POLITE_PARTS:
+            if not (m := pattern.search(part, at)):  # the first match leaves the most room for the next part
+                break
+            at = m.end()
+        else:
+            return True
+    return _POLITE.search(sentence) is not None
 
 
 def _sentences(paragraph):
@@ -189,12 +208,12 @@ def _sentences(paragraph):
 
 
 def _asks(paragraph, pattern):
-    return any(pattern(s) and not _POLITE.search(s) for s in _sentences(paragraph))
+    return any(pattern(s) and not _polite(s) for s in _sentences(paragraph))
 
 
 def find_question(text):
     """The paragraph that asks the person something, or None. A guess: nothing in the record marks such a question."""
-    text = _CODE_BLOCK.sub(" ", text or "")
+    text = _CODE_BLOCK.sub(" ", text or "")[-SEARCH_MAX:]
     parts = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     if parts and _asks(parts[-1], lambda s: "?" in s):
         return parts[-1]
@@ -207,11 +226,12 @@ def find_question(text):
     return None
 
 
+@lru_cache(maxsize=1024)
 def split_question(paragraph):
     """(question sentences, the rest). Without a question mark, the sentence that says it is waiting is the question."""
     all_ = _sentences(paragraph)
-    chosen = ({i for i, s in enumerate(all_) if "?" in s and not _POLITE.search(s)}
-              or {i for i, s in enumerate(all_) if _WAITING.search(s) and not _POLITE.search(s)}
+    chosen = ({i for i, s in enumerate(all_) if "?" in s and not _polite(s)}
+              or {i for i, s in enumerate(all_) if _WAITING.search(s) and not _polite(s)}
               or {i for i, s in enumerate(all_) if "?" in s})
     if not chosen:
         return paragraph, ""

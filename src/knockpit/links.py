@@ -53,7 +53,8 @@ def open_url(url):
 def reveal(path):
     """Shows the file in the file manager."""
     if sys.platform == "win32":
-        command = f'explorer.exe /select,"{path}"'  # the path was checked: it cannot contain a quote
+        # the full path: Windows would look for the program in the current folder first. The checked path cannot contain a quote
+        command = f'"{os.path.join(os.environ.get("SystemRoot") or "C:/Windows", "explorer.exe")}" /select,"{path}"'
     else:
         command = ["open", "-R", path] if sys.platform == "darwin" else ["xdg-open", os.path.dirname(path)]
     try:

@@ -1,10 +1,11 @@
 import json
 import os
+import shutil
 import unittest
 from unittest import mock
 
 import helpers as h
-from knockpit import i18n, settings, store as st
+from knockpit import i18n, reader as rd, settings, store as st
 from knockpit.process import alive
 from knockpit.store import file_kind, project_id, project_name
 
@@ -128,6 +129,63 @@ class StatusTest(h.StoreTest):
         self.assertEqual((j["status"], j["since"], j["question"]["kind"], j["question"]["text"]), ("waiting", h.iso(T - 5), "permission", "Wants your permission: Publish the site"))
         j = self.job([h.tool("AskUserQuestion", WINDOW, key="w")])
         self.assertEqual((j["question"]["kind"], j["question"]["text"]), ("question", "Which one?"))
+
+    def test_limit_after_a_question_in_the_middle(self):
+        """"Is it running? Let me check." must not hide that the work is stuck."""
+        rows = [h.request(), h.text("Is the server running? Let me check.", ended=False), h.tool("Bash")]
+        j = self.job([*rows, h.text("You've hit your limit", isApiErrorMessage=True, error="rate_limit")], "idle")
+        self.assertEqual((j["status"], j["problem"]["text"], j["question"]), ("problem", "Usage limit reached", None))
+        self.close()
+        shutil.rmtree(self.root / "projects")
+        self.assertEqual(self.job(rows)["status"], "problem")
+
+    def test_unknown_state_of_a_session(self):
+        j = self.job([h.request(), h.text("Finished.")], "shell")  # a word a later version may use
+        self.assertEqual(j["status"], "done")
+
+    def test_number_of_a_process_used_again(self):
+        for began, expected in ((T - 9000, "working"), (T, "problem"), (None, "working")):
+            store = self.store(started=lambda pid, began=began: began)
+            self.assertEqual(self.job([h.request(), h.tool("Bash")], "busy", store=store, updatedAt=int((T - 3600) * 1000))["status"], expected, began)
+
+    def test_same_chat_in_two_folders(self):
+        """It moved: the record written last counts, whatever the order of the folders."""
+        for older, newer in (("a", "b"), ("b", "a")):
+            with self.subTest(newer):
+                shutil.rmtree(self.root / "projects", ignore_errors=True)
+                for name, row, t in ((older, h.text("Finished."), T - 50), (newer, h.text("Shall I go on?"), T - 5)):
+                    path = self.root / "projects" / name / "s1.jsonl"
+                    h.write(path, [h.request(t=T - 60), row], "w")
+                    os.utime(path, (t, t))
+                self.assertEqual(h.jobs(self.store().snapshot())["s1"]["status"], "waiting")
+
+    def test_app(self):
+        for entry, expected in (("cli", "terminal"), ("claude-desktop", "desktop"), ("claude-vscode", "ide"), ("sdk-cli", None), ("new", None), (5, None)):
+            with self.subTest(entry):
+                (self.root / "projects").exists() and shutil.rmtree(self.root / "projects")
+                self.assertEqual(self.job([dict(h.request(), entrypoint=entry), h.text("Done.")])["app"], expected)
+
+    def test_permission_shows_what_exactly(self):
+        command = "rm -rf build && \\\n  npm run migrate -- --env=production"
+        for given, text, detail in (({"description": "Publish the site", "command": command}, "Wants your permission: Publish the site", command),
+                                    ({"file_path": "/srv/x/a.txt", "content": "secret"}, "Wants your permission", "/srv/x/a.txt"),
+                                    ({"command": "x" * 5000}, "Wants your permission", "x" * 1000 + "\n[… 3000 …]\n" + "x" * 1000), ({"command": 5}, "Wants your permission", "Bash")):
+            with self.subTest(detail):
+                (self.root / "projects").exists() and shutil.rmtree(self.root / "projects")
+                q = self.job([h.request(), h.tool("Bash", given)], "waiting", waitingFor="permission prompt")["question"]
+                self.assertEqual((q["text"], q["detail"]), (text, detail))
+        shutil.rmtree(self.root / "projects")
+        q = self.job([h.request(), h.tool("Bash", {"command": "one", "description": "First"}, key="a"), h.tool("Bash", {"command": "two", "description": "Second"}, key="b")],
+                     "waiting", waitingFor="permission prompt")["question"]
+        self.assertEqual((q["text"], q["detail"]), ("Wants your permission", "one\n\ntwo"))  # the record does not say which of them is asked about
+        shutil.rmtree(self.root / "projects")
+        q = self.job([h.request(), h.tool("Bash", {"command": "rm -rf build"}, key="a"), h.tool("mcp__db__drop", {"table": "orders"}, key="b"), h.tool("Agent", {"description": "Look around"}, key="c")],
+                     "waiting", waitingFor="permission prompt")["question"]
+        self.assertEqual((q["text"], q["detail"]), ("Wants your permission", "rm -rf build\n\nmcp__db__drop\n\nAgent: Look around"))  # nothing that waits is left out
+        shutil.rmtree(self.root / "projects")
+        q = self.job([h.request(), *(h.tool("Bash", {"command": str(n)}, key=f"k{n}") for n in range(12))], "waiting", waitingFor="permission prompt")["question"]
+        self.assertEqual(q["detail"].split("\n\n"), [*map(str, range(10)), "[… +2 …]"])
+        self.assertIsNone(self.job([h.request(), h.tool("Bash", {"command": "x"})], "waiting", waitingFor="input needed")["question"]["detail"])
 
     def test_what_an_open_chat_waits_for(self):
         for what, expected in (("input needed", "Waiting for your answer"), ("dialog open", "A window in this chat is waiting for you"),
@@ -423,12 +481,15 @@ class HeldTest(h.StoreTest):
         self.chat("s1", [h.request(), h.tool("AskUserQuestion", {"questions": self.questions}, key="w")])
         s = self.store()
         s.scan()
-        self.assertFalse(s.answered_window("s1", T))
+        texts = [q["question"] for q in self.questions]
+        self.assertFalse(s.answered_window("s1", T, texts))
         self.chat("s1", [h.result("w", T + 5)])
         s.scan()
-        self.assertTrue(s.answered_window("s1", T))
-        self.assertFalse(s.answered_window("s1", T + 6))  # an older question
-        self.assertFalse(s.answered_window("none", T))
+        self.assertTrue(s.answered_window("s1", T, texts))
+        self.assertFalse(s.answered_window("s1", T + 6, texts))  # an older question
+        self.assertFalse(s.answered_window("s1", T, ["Another window of this chat?"]))
+        self.assertFalse(s.answered_window("s1", T, [*texts, "One more?"]))  # another window that shares a question
+        self.assertFalse(s.answered_window("none", T, texts))
 
 
 class SnapshotTest(h.StoreTest):
@@ -442,11 +503,17 @@ class SnapshotTest(h.StoreTest):
         self.assertEqual((b["lang"], b["reading"], b["upcoming"]), ("en", {"state": "ok", "unreadable": 0, "reason": None}, []))
         (j,) = b["jobs"]
         self.assertEqual(set(j), {"id", "project", "projectName", "name", "status", "since", "start", "open", "question", "problem", "current", "steps",
-                                  "helpers", "result", "files", "filesNote"})
-        self.assertEqual(set(j["question"]), {"text", "mark", "raw", "held", "certain", "kind", "window", "parts", "reason"})
+                                  "helpers", "result", "files", "filesNote", "place", "app"})
+        self.assertEqual(set(j["question"]), {"text", "mark", "raw", "held", "certain", "kind", "window", "parts", "reason", "detail"})
         self.assertEqual((j["projectName"], j["name"]), ("Photo map", "Agent work"))
         self.assertEqual(b["projects"], [{"id": j["project"], "name": "Photo map", "last": h.iso(T)}])
-        self.assertNotIn("sample", json.dumps(b))  # no path gets out
+        self.assertIn("sample", j.pop("place"))
+        self.assertNotIn("sample", json.dumps(b))  # no other path gets out
+
+    def test_place(self):
+        home = os.path.expanduser("~")
+        for folder, expected in ((os.path.join(home, "code", "photo-map"), "~/code/photo-map"), (home, "~"), (home + "2", home + "2"), ("/srv/x", "/srv/x"), (None, None), (5, None)):
+            self.assertEqual(st.shown_folder(folder), expected)
 
     def test_two_files_with_the_same_name(self):
         self.chat("s1", [h.request(), h.tool("SendUserFile", {"files": ["sub1/same.md", "sub2/same.md"]}), h.tool("SendUserFile", {"files": ["sub1/same.md"]}), h.text("Ready.")])

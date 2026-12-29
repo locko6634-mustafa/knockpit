@@ -11,10 +11,10 @@ from contextlib import closing
 from pathlib import Path
 
 from . import text as tx
-from .reader import REMINDER, ChatReader, flat_text, line_kind, main_folder, parse_line, parse_time
+from .reader import ChatReader, between, flat_text, line_kind, main_folder, parse_line, parse_time, without_reminders
 
 log = logging.getLogger("knockpit")
-VERSION = 1                    # raised when the schema or the rules for indexed text change: the index is rebuilt
+VERSION = 2                    # raised when the schema or the rules for indexed text change: the index is rebuilt
 BATCH = 8 * 1024 * 1024        # after reading this much: write, look at the time budget, pause briefly
 PAUSE_S = 0.002
 LINE_MAX = 32 * 1024 * 1024    # longer lines are skipped; below this the text of a message with an image is read
@@ -27,7 +27,7 @@ _SCHEMA = """
 CREATE TABLE info(total INTEGER, ready INTEGER);
 INSERT INTO info VALUES(0, 0);
 CREATE TABLE chat(no INTEGER PRIMARY KEY, path TEXT UNIQUE, id TEXT, offset INTEGER, trace BLOB, size INTEGER, mtime INTEGER,
-  title TEXT, title_folded TEXT, opening TEXT, folder TEXT, cwd TEXT, requested INTEGER, sourced INTEGER, hidden INTEGER);
+  title TEXT, title_folded TEXT, own_title TEXT, own_title_folded TEXT, opening TEXT, folder TEXT, cwd TEXT, requested INTEGER, sourced INTEGER, hidden INTEGER);
 CREATE INDEX chat_id ON chat(id);
 CREATE TABLE message(no INTEGER PRIMARY KEY, chat INTEGER, time REAL, day TEXT, who INTEGER, folded TEXT, text TEXT);
 CREATE INDEX message_chat ON message(chat, time);
@@ -37,13 +37,13 @@ CREATE INDEX file_chat ON file(chat, time);
 CREATE TABLE usage_limit(chat INTEGER, time REAL, resets TEXT);
 CREATE INDEX usage_limit_chat ON usage_limit(chat);
 """
-_FIELDS = ("offset", "trace", "size", "mtime", "title", "title_folded", "opening", "folder", "cwd", "requested", "sourced", "hidden")
+_FIELDS = ("offset", "trace", "size", "mtime", "title", "title_folded", "own_title", "own_title_folded", "opening", "folder", "cwd", "requested", "sourced", "hidden")
 _CONTENT = ("message", "file", "usage_limit")
+# title: given by the person, own_title: made by Claude Code
 # opening: None until the first request, "" when a scheduled run opened the chat
-_SHOWN = "c.id, coalesce(c.title, nullif(c.opening, '')), coalesce(c.folder, c.cwd)"
+_SHOWN = "c.id, coalesce(c.title, c.own_title, nullif(c.opening, '')), coalesce(c.folder, c.cwd)"
 
-_COMMAND = re.compile(r"<command-name>\s*([^<]*?)\s*</command-name>(?:.*?<command-args>\s*(.*?)\s*</command-args>)?", re.S)
-_ENVELOPE = re.compile(r"</?(?:pasted_content|cross-session-message)\b[^>]*>")
+_ENVELOPE = re.compile(r"</?(?:pasted_content|cross-session-message)\b[^>]{0,500}>")
 _RESETS = re.compile(r"\bresets?\b[^\n|]*", re.I)
 # The letter without its marks; the length does not change, so a match is at the same place in the original text
 _FOLD = {k: d[0] for k in range(0xC0, 0x250) if len(d := unicodedata.normalize("NFD", chr(k))) > 1} | {ord("ı"): "i"}
@@ -67,12 +67,12 @@ def _relevant(s):
     """Is the line worth parsing; most of a record is dropped here."""
     if b'"api-request' in s[:300]:
         return False
-    if b'"customTitle"' in s:
+    if b'"customTitle"' in s or b'"aiTitle"' in s:
         return True
     if b'"tool_result"' in s:
         return False
     return (b'"user"' in s or b'"queued_command"' in s
-            or b'"assistant"' in s and (b'"text"' in s or b'"SendUserFile"' in s))
+            or b'"assistant"' in s and (b'"text"' in s or b'"SendUserFile"' in s or b'"AskUserQuestion"' in s or b"wrap_up" in s))
 
 
 def _parse(s):
@@ -88,9 +88,9 @@ def _parse(s):
 def _request_text(d):
     holder = d.get("attachment") if d.get("type") == "attachment" else d.get("message")
     raw = flat_text(holder.get("prompt" if d.get("type") == "attachment" else "content")) if isinstance(holder, dict) else ""
-    raw = REMINDER.sub("", raw).strip()
-    if command := _COMMAND.search(raw):
-        return f"{command.group(1)} {command.group(2) or ''}".strip()
+    raw = without_reminders(raw).strip()
+    if (command := between(raw, "command-name")) is not None:
+        return f"{command} {between(raw, 'command-args') or ''}".strip()
     return "" if raw.startswith(("<local-command", "<bash-")) else _ENVELOPE.sub("", raw).strip()
 
 
@@ -349,7 +349,7 @@ class Archive:
                 f"SELECT chat, no, time, who, count(*), max((instr(folded, ?) > 0) * 1e11 + time) FROM message "
                 f"WHERE {condition('folded')} GROUP BY chat", (phrase, *words))}
             titles = {r[0]: r[1] for r in con.execute(
-                f"SELECT no, (SELECT max(time) FROM message WHERE chat=c.no) FROM chat c WHERE hidden=0 AND {condition('title_folded')}", words)}
+                f"SELECT no, (SELECT max(time) FROM message WHERE chat=c.no) FROM chat c WHERE hidden=0 AND {condition('coalesce(title_folded, own_title_folded)')}", words)}
             hidden = {r[0] for r in con.execute("SELECT no FROM chat WHERE hidden=1")}
             order = [(True, t or 0, no) for no, t in titles.items()]
             order += [(False, r[1], no) for no, r in content.items() if no not in titles and no not in hidden]
@@ -364,6 +364,7 @@ class Archive:
         return self._read(job, [])
 
     def days(self, before=None, limit=14):
+        """Days with their chats, the latest first."""
         def job(con):
             days = [r[0] for r in con.execute(
                 "SELECT DISTINCT m.day FROM message m JOIN chat c ON c.no=m.chat WHERE c.hidden=0 AND m.day < ? "
@@ -418,11 +419,11 @@ def _handle_line(s, slug, k, batch):
     if not d or d.get("isSidechain"):
         return
     kind = d.get("type")
-    if kind == "custom-title":
-        title = d.get("customTitle")
+    if kind in ("custom-title", "ai-title"):
+        title, name = (d.get("customTitle"), "title") if kind == "custom-title" else (d.get("aiTitle"), "own_title")
         if isinstance(title, str) and title.strip():
-            k["title"] = _composed(title.strip())
-            k["title_folded"] = fold(k["title"])
+            k[name] = _composed(_encodable(title.strip()))
+            k[f"{name}_folded"] = fold(k[name])
         return
     if kind not in ("user", "assistant", "attachment"):
         return
@@ -463,7 +464,7 @@ def _handle_assistant(d, t, cwd, batch):
         return
     if message.get("model") == "<synthetic>":
         return
-    _add_message(batch, t, 0, text)
+    _add_message(batch, t, 0, "\n\n".join(filter(None, (text, *map(_window_text, content if isinstance(content, list) else ())))))
     for b in content if isinstance(content, list) else ():
         sent = b.get("input") if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "SendUserFile" else None
         if not isinstance(sent, dict) or not isinstance(sent.get("files"), list):
@@ -474,6 +475,25 @@ def _handle_assistant(d, t, cwd, batch):
             path = file.get("path") if isinstance(file, dict) else file
             if isinstance(path, str) and path:
                 batch.files.append((t, path, cwd, note))
+
+
+def _window_text(b):
+    """What a question window or the box at the end of a turn asks, with its answers."""
+    given = b.get("input") if isinstance(b, dict) and b.get("type") == "tool_use" else None
+    if not isinstance(given, dict):
+        return ""
+    if b.get("name") == "AskUserQuestion":
+        asked = [(q.get("question"), q.get("options")) for q in given.get("questions") or () if isinstance(q, dict)] if isinstance(given.get("questions"), list) else []
+    elif str(b.get("name")).endswith("wrap_up"):
+        asked = [(given.get("ask"), given.get("actions"))]
+    else:
+        return ""
+    out = []
+    for question, options in asked:
+        if isinstance(question, str) and question.strip():
+            names = [o["label"] for o in options if isinstance(o, dict) and isinstance(o.get("label"), str)] if isinstance(options, list) else []
+            out.append(question.strip() + (f"\n({', '.join(names)})" if names else ""))
+    return "\n".join(out)
 
 
 def _encodable(text):

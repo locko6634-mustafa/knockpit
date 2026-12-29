@@ -15,7 +15,7 @@ const CREW = [
   { name: ['Climbs on the map', 'Haritada yokuşlar'], project: 'bike-map', steps: [['Load the height data', 'Yükseklik verisini yükle'], ['Colour the climbs', 'Yokuşları renklendir'], ['Check the legend', 'Açıklamayı denetle']], result: ['Every climb has its colour on the map', 'Yokuşlar haritada renkli'],
     ask: { text: ['Should dirt roads be on the map?', 'Toprak yollar haritada görünsün mü?'], why: ['41 dirt roads were found.', '41 toprak yol bulundu.'], options: [opt('Show them dashed', 'Kesik çizgiyle görünsün', 'Road cyclists avoid them, others find them.', 'Yol bisikletçisi uzak durur, dağcı bulur.'), opt('Hide them', 'Gizlensin', 'The map stays simple.', 'Harita sade kalır.')] } },
   { name: ['200 new questions', '200 yeni soru'], project: 'quiz-night', steps: [['Write the questions', 'Soruları yaz'], ['Play a test round', 'Deneme turu oyna'], ['Fix the hard ones', 'Zor olanları düzelt']], result: ['200 questions added, test round played', '200 soru eklendi, deneme turu oynandı'],
-    ask: { text: ['Which rounds should the quiz have?', 'Yarışmada hangi turlar olsun?'], multi: true, why: ['Each round adds about ten minutes.', 'Her tur yaklaşık on dakika ekler.'], options: [opt('Music', 'Müzik', 'Guess the song.', 'Şarkıyı bil.'), opt('Pictures', 'Resimler', 'Zoomed-in photos.', 'Yakından çekilmiş kareler.'), opt('Fast answers', 'Hızlı cevap', 'First one wins.', 'İlk bilen kazanır.')] } },
+    ask: { text: ['Which rounds should the quiz have, so that the whole evening stays under two hours?', 'Yarışmada hangi turlar olsun ki bütün akşam iki saati geçmesin?'], multi: true, why: ['Each round adds about ten minutes.', 'Her tur yaklaşık on dakika ekler.'], options: [opt('Music', 'Müzik', 'Guess the song.', 'Şarkıyı bil.'), opt('Pictures', 'Resimler', 'Zoomed-in photos.', 'Yakından çekilmiş kareler.'), opt('Fast answers', 'Hızlı cevap', 'First one wins.', 'İlk bilen kazanır.')] } },
   { name: ['Episode transcripts', 'Bölüm dökümleri'], project: 'podcast-archive', steps: [['Transcribe 32 episodes', '32 bölümü yazıya dök'], ['Mark the speakers', 'Konuşanları işaretle'], ['Build the index', 'Dizini kur']], result: ['32 episodes can be searched', '32 bölümün içinde aranabiliyor'], helpers: 3,
     ask: { text: ['How should the episodes be sorted?', 'Bölümler neye göre sıralansın?'], why: ['All 32 transcripts are done.', '32 bölümün dökümü bitti.'], options: [opt('By topic', 'Konuya göre', 'Newcomers find what they want.', 'Yeni gelen aradığını bulur.'), opt('By date', 'Tarihe göre', 'What regulars are used to.', 'Eski dinleyici alışkın.')] } },
   { name: ['Watering days', 'Sulama günleri'], project: 'plant-calendar', steps: [['Read the plant list', 'Bitki listesini oku'], ['Work out the days', 'Günleri hesapla'], ['Send a test reminder', 'Deneme hatırlatması gönder']], result: ['Watering days are in the calendar', 'Sulama günleri takvimde'], file: 'watering-plan.md' },
@@ -47,12 +47,12 @@ const id = j => `demo-${j.n}`;
 
 function question(j) {
   const a = j.crew.ask, options = a.options.map((o, i) => ({ name: L(o.name), description: L(o.text), recommended: i === 0 && !a.multi }));
-  return { text: L(a.text), certain: !a.guess, kind: 'question', window: !a.guess, parts: [{ text: L(a.text), multi: Boolean(a.multi), options }], reason: L(a.why), mark: `${j.n}.${j.since}`, held: a.guess || !hookOn ? null : 'demo' };
+  return { text: L(a.text), certain: !a.guess, kind: 'question', window: !a.guess, detail: null, parts: [{ text: L(a.text), multi: Boolean(a.multi), options }], reason: L(a.why), mark: `${j.n}.${j.since}`, held: a.guess || !hookOn ? null : 'demo' };
 }
 function shown(j) {
   const c = j.crew, done = j.status === 'done';
   return {
-    id: id(j), project: c.project, projectName: c.project, name: L(c.name), status: j.status, since: iso(j.since), start: iso(j.start), open: j.open,
+    id: id(j), project: c.project, projectName: c.project, name: L(c.name), status: j.status, since: iso(j.since), start: iso(j.start), open: j.open, place: HOME + c.project, app: j.n % 3 ? 'terminal' : 'desktop',
     question: j.status === 'waiting' ? question(j) : null, problem: j.status === 'problem' ? { text: t('problem.limit'), detail: t('problem.resets', { time: '18:00' }) } : null,
     current: j.status === 'working' ? { text: L(c.steps[j.step]), time: iso(j.since), source: 'step' } : null,
     steps: c.steps.map((s, i) => ({ text: L(s), state: done || i < j.step ? 'done' : i === j.step && j.status === 'working' ? 'now' : 'left' })),
@@ -60,6 +60,7 @@ function shown(j) {
     result: done ? L(c.result) : null, files: done && c.file ? [file(c.file)] : [], filesNote: null,
   };
 }
+const HOME = '~/code/';
 const file = name => ({ kind: 'document', name, id: name, exists: true, preview: 'text' });
 const URGENT = ['waiting', 'problem', 'working', 'done'];
 function snapshot() {
@@ -98,11 +99,11 @@ export default {
   async get(path) {
     const [where, rest] = path.split('?'), p = where.split('/'), q = new URLSearchParams(rest);
     const j = jobs.find(x => id(x) === p[3]);
-    if (p[2] === 'about') return { version: '', hook: { on: hookOn, file: '~/.claude/settings.json', error: null }, settings: { ...settings } };
+    if (p[2] === 'about') return { version: '', hook: { on: hookOn, file: '~/.claude/settings.json', error: null }, claude: { found: true, folder: '~/.claude' }, settings: { ...settings } };
     if (p[2] === 'usage') return { limits: [] };
     if (p[2] === 'preview') return { kind: 'text', text: L(TEXTS[p[4]]), cut: false };
     if (p[2] === 'chat') return { ...brief(j), first: iso(j.start), last: iso(j.since), command: `claude --resume ${id(j)}`, messages: talk(j), files: j.status === 'done' && j.crew.file ? [file(j.crew.file)] : [] };
-    if (p[2] === 'history') return { days: q.has('before') ? [] : [{ day: new Date().toLocaleDateString('sv'), chats: jobs.map(x => ({ ...brief(x), first: iso(x.start), last: iso(x.since), messages: talk(x).length })) }], index };
+    if (p[2] === 'history') return { days: q.has('before') ? [] : [{ day: new Date().toLocaleDateString('sv'), chats: jobs.map(x => ({ ...brief(x), first: iso(x.start), last: iso(x.since), messages: talk(x).length })) }], end: true, index };
     const words = q.get('q').toLocaleLowerCase().split(/\s+/);
     return { results: jobs.flatMap(x => { const m = talk(x).find(y => words.every(w => `${brief(x).name} ${y.text}`.toLocaleLowerCase().includes(w))); return m ? [{ ...brief(x), time: m.time, who: m.who, snippet: m.text, count: 1 }] : []; }), index };
   },

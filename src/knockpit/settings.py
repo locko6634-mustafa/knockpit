@@ -18,7 +18,7 @@ DEFAULTS = {
     "lang": "en",
     "notify": True,          # notifications for questions, permissions and problems
     "notifyMaybe": False,    # ... also for questions guessed from text
-    "openIn": "terminal" if sys.platform.startswith("linux") else "desktop",  # there is no desktop app for Linux
+    "openIn": "terminal" if sys.platform.startswith("linux") else "desktop",  # the desktop app for Linux is a beta
     "projects": {},          # folder name or full path -> name shown on screen
     "upcomingFile": None,    # JSON list of planned things to show
     "upcomingFields": {"time": "time", "title": "title"},

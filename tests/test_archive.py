@@ -29,6 +29,24 @@ class ArchiveTest(h.StoreTest):
         self.assertTrue(self.a.scan())
         return path
 
+    def test_question_windows_are_found(self):
+        window = h.tool("AskUserQuestion", {"questions": [{"question": "Which sign-in?", "options": [{"label": "OAuth"}, {"label": "Password"}, 5]}, {"question": 5}, None]})
+        self.add("s1", h.request("Build it"), window, h.wrap_up("Built.", "Publish the page?", [{"label": "Ship now"}, {"action": "merge"}]),
+                 h.tool("AskUserQuestion", {"questions": "x"}), h.tool("AskUserQuestion", {}))
+        for query in ("oauth", "which sign-in", "ship now"):
+            self.assertEqual([r["id"] for r in self.a.search(query)], ["s1"], query)
+        self.assertEqual(self.texts(), ["Build it", "Which sign-in?\n(OAuth, Password)", "Publish the page?\n(Ship now)"])
+
+    def test_envelopes_are_dropped(self):
+        self.add("s1", h.request('<pasted_content id="1" note="a<b">the text</pasted_content>'), h.request("<command-name></command-name>"))
+        self.assertEqual(self.texts(), ["the text"])
+
+    def test_title_made_by_claude(self):
+        self.add("s1", h.request("Do the thing"), {"type": "ai-title", "aiTitle": "Harbour map"})
+        self.assertEqual((self.a.chat("s1")["name"], len(self.a.search("harbour"))), ("Harbour map", 1))
+        self.add("s1", {"type": "custom-title", "customTitle": "My own"}, {"type": "ai-title", "aiTitle": "Harbour plan"})
+        self.assertEqual((self.a.chat("s1")["name"], len(self.a.search("my own")), self.a.search("harbour")), ("My own", 1, []))
+
     def texts(self, chat_id="s1"):
         return [m["text"] for m in self.a.chat(chat_id)["messages"]]
 
