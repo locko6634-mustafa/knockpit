@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -9,6 +9,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY.md", "src/knockpit/web/fonts/*.txt"]
+authors = [{ name = "Mustafa Ayverdi" }]
 keywords = ["claude", "claude-code", "agents", "dashboard", "pixel-art"]
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -18,6 +19,10 @@ classifiers = [
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Software Development",
 ]
 dependencies = []
@@ -25,6 +30,8 @@ dynamic = ["version"]
 
 [project.urls]
 Homepage = "https://github.com/locko6634-mustafa/knockpit"
+Demo = "https://mustafaayverdi.com/knockpit/"
+Changelog = "https://github.com/locko6634-mustafa/knockpit/blob/main/CHANGELOG.md"
 Issues = "https://github.com/locko6634-mustafa/knockpit/issues"
 
 [project.scripts]
@@ -35,7 +42,7 @@ path = "src/knockpit/__init__.py"
 pattern = 'VERSION = "(?P<version>[^"]+)"'
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs/*.md", "README.md", "LICENSE", "THIRD_PARTY.md"]
+include = ["src", "tests", "docs/*.md", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/knockpit"]
